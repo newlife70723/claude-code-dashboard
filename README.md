@@ -38,6 +38,13 @@ The dashboard shows by itself once the mod is loaded.
 
 - `/dashboard` hides it, or shows it again.
 - The title names the model in use, and follows `/model` at once.
+- A CLEAN tab sits on top of the memory panel. Pressing it opens a window of its own, "Clean memory", which lists the 15 programs holding the most memory. Type their numbers (or `A` for all) to free what they hold but do not use. Nothing is closed and nothing is freed until you choose; a program may take some memory back when you use it again. Windows only.
+
+```
+                                 ╭─────────╮
+                                 │  CLEAN  │
+──────────────────────────────╮ ╭─ MEMORY ─────────────────╮
+```
 
 Where the terminal is too narrow for both panels, only token usage shows; narrower still, it becomes one plain line.
 

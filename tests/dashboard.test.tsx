@@ -55,6 +55,9 @@ test('the band shows both panels with the figures Claude Code and Windows gave',
   expect(all).toContain('75%')
   expect(all).toContain('512M')
   expect(all).toContain('2.0G')
+  // The CLEAN tab sits on the MEMORY panel; HAND-OFF only with the hand-off mod.
+  expect(all).toContain('CLEAN')
+  expect(all).not.toContain('HAND-OFF')
   await band.unmount()
 
   // Hidden by its command: the band is left to whatever else draws there.

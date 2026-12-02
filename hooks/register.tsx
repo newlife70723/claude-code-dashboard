@@ -23,6 +23,11 @@ import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 // installed they show as one: that mod leaves its own button out and this one
 // draws a framed HAND-OFF button above the panels, which presses that mod's /handoff.
 // (It is known to be there by its command being listed.)
+//
+// A CLEAN tab sits on the MEMORY panel the same way: pressing it opens a
+// window (scripts/clean.ps1) that lists what holds this PC's memory and frees
+// what the programs picked there hold but do not use. It frees nothing by
+// itself.
 
 const GREEN = '#4ec98a'
 const AMBER = '#e0af4f'
@@ -35,6 +40,8 @@ const CALM = '#7aa2f7'
 const KEY_FILL = '#2b3345'
 const KEY_INK = '#1b1f27'
 const BUTTON_CELLS = 12
+const HANDOFF_LABEL = '  HAND-OFF  '
+const CLEAN_LABEL = '  CLEAN  '
 
 /** A stretch of one row's text, with how it is drawn. */
 type Piece = { text: string; color?: string; back?: string; isBold?: boolean; isDim?: boolean }
@@ -48,6 +55,7 @@ const board = {
   /** True where the hand-off mod is installed too: its /handoff is listed. */
   hasHandoff: false,
   pressedAt: 0,
+  cleanAt: 0,
   isRunning: false,
   model: '',
   context: undefined as number | undefined,
@@ -341,7 +349,68 @@ export const register: Register = on => {
         ))}
       </Text>
     ))
-    if (!board.hasHandoff) {
+    // A tab: a button in a small frame drawn as the panels are (the same dim,
+    // round border), its label on a fill of its own and colored by its gauge.
+    // Over a panel it has no bottom edge: the panel's top edge covers it, as a
+    // card laid over a tab; with nothing under it, it is closed.
+    const tab = (key: string, label: string, tint: string, press: () => void): { top: string; side: JSX.Element } => ({
+      top: `\u256d${'\u2500'.repeat(label.length)}\u256e`,
+      side: (
+        <Box key={`${key}-side`} flexDirection="row">
+          <Text dimColor>{'\u2502'}</Text>
+          <Button key={key} plain label={key === 'clean' ? 'Clean' : 'Hand-off'} onPress={press} hover={{ backgroundColor: tint, color: KEY_INK }}>
+            <Text color={tint} backgroundColor={KEY_FILL} weight="bold">
+              {label}
+            </Text>
+          </Button>
+          <Text dimColor>{'\u2502'}</Text>
+        </Box>
+      ),
+    })
+
+    // HAND-OFF, over the TOKEN USAGE panel: only with the hand-off mod, whose
+    // /handoff it presses. A second press within ten seconds is the same press.
+    const full = board.context
+    const handoffTab = board.hasHandoff
+      ? tab('hand-off', HANDOFF_LABEL, full === undefined || full < 50 ? CALM : tone(full), () => {
+          void (async () => {
+            const now = await $.clock.now()
+            if (now - board.pressedAt < 10_000) return
+            board.pressedAt = now
+            await $.command.run({ command: 'handoff' })
+          })().catch(() => undefined)
+        })
+      : undefined
+
+    // CLEAN, over the MEMORY panel, wherever that panel shows: it opens the
+    // cleaning window in a console of its own.
+    const memoryAt = rows.length === 0 ? -1 : (rows[0] ?? []).map(piece => piece.text).join('').indexOf('\u256d\u2500 MEMORY')
+    const pcUsed = board.memory.pc
+    const cleanTab =
+      memoryAt < 0
+        ? undefined
+        : tab('clean', CLEAN_LABEL, pcUsed === undefined || pcUsed < 50 ? CALM : tone(pcUsed), () => {
+            void (async () => {
+              const now = await $.clock.now()
+              if (now - board.cleanAt < 3000) return
+              board.cleanAt = now
+              const script = `${$.plugin.root}/scripts/clean.ps1`.replace(/\//g, '\\')
+              await $.process.run(
+                [
+                  'powershell.exe',
+                  '-NoProfile',
+                  '-NonInteractive',
+                  '-Command',
+                  `Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','"${script}"'`,
+                ],
+                { timeoutMs: 15_000 },
+              )
+              // The PC's figure is asked again at the next measuring, a minute early.
+              pc.askedAt = 0
+            })().catch(() => undefined)
+          })
+
+    if (handoffTab === undefined && cleanTab === undefined) {
       return (
         <Box flexDirection="column">
           {rest}
@@ -351,38 +420,22 @@ export const register: Register = on => {
         </Box>
       )
     }
-    // The HAND-OFF button: on rows of its own directly above the panels, at
-    // their left, in a small frame drawn as theirs are (the same dim, round
-    // border). Its label is colored as the context gauge is from half full.
-    const full = board.context
-    const tint = full === undefined || full < 50 ? CALM : tone(full)
-    // A second press within ten seconds is the same press: one note.
-    const press = (): void => {
-      void (async () => {
-        const now = await $.clock.now()
-        if (now - board.pressedAt < 10_000) return
-        board.pressedAt = now
-        await $.command.run({ command: 'handoff' })
-      })().catch(() => undefined)
-    }
+    // The tabs' two rows: HAND-OFF at the left edge, CLEAN where MEMORY starts.
+    const lead = handoffTab === undefined ? 0 : HANDOFF_LABEL.length + 2
+    const gap = cleanTab === undefined ? 0 : Math.max(1, memoryAt - lead)
+    const tops = `${handoffTab?.top ?? ''}${cleanTab === undefined ? '' : `${' '.repeat(gap)}${cleanTab.top}`}`
 
     return (
       <Box flexDirection="column">
         {rest}
         <Box key="dashboard" flexDirection="column" marginTop={1}>
-          <Text dimColor>{`\u256d${'\u2500'.repeat(BUTTON_CELLS)}\u256e`}</Text>
+          <Text dimColor>{tops}</Text>
           <Box flexDirection="row">
-            <Text dimColor>{'\u2502'}</Text>
-            <Button key="hand-off" plain label="Hand-off" onPress={press} hover={{ backgroundColor: tint, color: KEY_INK }}>
-              <Text color={tint} backgroundColor={KEY_FILL} weight="bold">
-                {'  HAND-OFF  '}
-              </Text>
-            </Button>
-            <Text dimColor>{'\u2502'}</Text>
+            {handoffTab?.side}
+            {cleanTab === undefined ? null : <Text>{' '.repeat(gap)}</Text>}
+            {cleanTab?.side}
           </Box>
-          {/* With the panels under it, the button's frame has no bottom edge: the
-              TOKEN USAGE panel's top edge covers it, as a card laid over a tab. */}
-          {rows.length === 0 ? <Text dimColor>{`\u2570${'\u2500'.repeat(BUTTON_CELLS)}\u256f`}</Text> : null}
+          {rows.length === 0 ? <Text dimColor>{`\u2570${'\u2500'.repeat(HANDOFF_LABEL.length)}\u256f`}</Text> : null}
           {panels}
         </Box>
       </Box>

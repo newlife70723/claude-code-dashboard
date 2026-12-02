@@ -40,7 +40,11 @@ const CALM = '#7aa2f7'
 const KEY_FILL = '#2b3345'
 const KEY_INK = '#1b1f27'
 const BUTTON_CELLS = 12
-const HANDOFF_LABEL = '  HAND-OFF  '
+const HANDOFF_LABEL = ' HAND-OFF  '
+/** The hand-off tab's other part, in the same area in front of its label: three bars for its settings. */
+const SETUP_LABEL = ' \u2261 '
+/** The settings mark's cells: a space and the three bars (no emoji: one cell, in the label's color). */
+const SETUP_CELLS = 3
 const CLEAN_LABEL = '  CLEAN  '
 
 /** A stretch of one row's text, with how it is drawn. */
@@ -353,13 +357,25 @@ export const register: Register = on => {
     // round border), its label on a fill of its own and colored by its gauge.
     // Over a panel it has no bottom edge: the panel's top edge covers it, as a
     // card laid over a tab; with nothing under it, it is closed.
-    const tab = (key: string, label: string, tint: string, press: () => void): { top: string; side: JSX.Element } => ({
-      top: `\u256d${'\u2500'.repeat(label.length)}\u256e`,
+    // A tab may hold a second, smaller part in front of the first, on the same
+    // fill with no rule between (the hand-off's settings mark): one area, two buttons.
+    type Part = { key: string; label: string; name: string; press: () => void }
+    const tab = (key: string, label: string, tint: string, press: () => void, second?: Part): { top: string; width: number; bottom: string; side: JSX.Element } => ({
+      top: `\u256d${'\u2500'.repeat(label.length + (second === undefined ? 0 : SETUP_CELLS))}\u256e`,
+      bottom: `\u2570${'\u2500'.repeat(label.length + (second === undefined ? 0 : SETUP_CELLS))}\u256f`,
+      width: label.length + 2 + (second === undefined ? 0 : SETUP_CELLS),
       side: (
         <Box key={`${key}-side`} flexDirection="row">
           <Text dimColor>{'\u2502'}</Text>
-          <Button key={key} plain label={key === 'clean' ? 'Clean' : 'Hand-off'} onPress={press} hover={{ backgroundColor: tint, color: KEY_INK }}>
-            <Text color={tint} backgroundColor={KEY_FILL} weight="bold">
+          {second === undefined ? null : (
+            <Button key={second.key} plain label={second.name} onPress={second.press}>
+              <Text color={tint}>
+                {second.label}
+              </Text>
+            </Button>
+          )}
+          <Button key={key} plain label={key === 'clean' ? 'Clean' : 'Hand-off'} onPress={press}>
+            <Text color={tint} weight="bold">
               {label}
             </Text>
           </Button>
@@ -379,6 +395,12 @@ export const register: Register = on => {
             board.pressedAt = now
             await $.command.run({ command: 'handoff' })
           })().catch(() => undefined)
+        }, {
+          // Its settings, in the same tab: the hand-off mod's setup dialog.
+          key: 'hand-off-setup',
+          label: SETUP_LABEL,
+          name: 'Hand-off settings',
+          press: () => void $.command.run({ command: 'handoff', args: 'setup' }).catch(() => undefined),
         })
       : undefined
 
@@ -421,7 +443,7 @@ export const register: Register = on => {
       )
     }
     // The tabs' two rows: HAND-OFF at the left edge, CLEAN where MEMORY starts.
-    const lead = handoffTab === undefined ? 0 : HANDOFF_LABEL.length + 2
+    const lead = handoffTab === undefined ? 0 : handoffTab.width
     const gap = cleanTab === undefined ? 0 : Math.max(1, memoryAt - lead)
     const tops = `${handoffTab?.top ?? ''}${cleanTab === undefined ? '' : `${' '.repeat(gap)}${cleanTab.top}`}`
 
@@ -435,7 +457,7 @@ export const register: Register = on => {
             {cleanTab === undefined ? null : <Text>{' '.repeat(gap)}</Text>}
             {cleanTab?.side}
           </Box>
-          {rows.length === 0 ? <Text dimColor>{`\u2570${'\u2500'.repeat(HANDOFF_LABEL.length)}\u256f`}</Text> : null}
+          {rows.length === 0 && handoffTab !== undefined ? <Text dimColor>{handoffTab.bottom}</Text> : null}
           {panels}
         </Box>
       </Box>

@@ -50,11 +50,11 @@ Where the terminal is too narrow for both panels, only token usage shows; narrow
 
 ## With the hand-off mod
 
-The dashboard is one of a series with [claude-code-hand-off](https://github.com/newlife70723/claude-code-hand-off) (`/handoff`: it writes a short note of the work in hand and starts a fresh conversation from it). Each works alone. Where both are installed, they show as one: a HAND-OFF tab sits on top of the token usage panel, and pressing it runs `/handoff`.
+The dashboard is one of a series with [claude-code-hand-off](https://github.com/newlife70723/claude-code-hand-off) (`/handoff`: it writes a short note of the work in hand and starts a fresh conversation from it). Each works alone. Where both are installed, they show as one: a HAND-OFF tab sits on top of the token usage panel: its word runs `/handoff`, its `≡` opens the hand-off settings.
 
 ```
-╭────────────╮
-│  HAND-OFF  │
+╭──────────────╮
+│ ≡ HAND-OFF   │
 ╭─ TOKEN USAGE · Opus 5.5 ──────╮
 ```
 

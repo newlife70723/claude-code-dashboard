@@ -3,7 +3,7 @@
 A small dashboard for the Claude Code terminal, drawn just above the prompt: two framed panels, one per topic.
 
 ```
-╭─ TOKEN USAGE · claude-fable-5-2 ───────────────╮ ╭─ MEMORY ──────────────────────────╮
+╭─ TOKEN USAGE · Opus 5.5 ────────────────────────╮ ╭─ MEMORY ──────────────────────────╮
 │ ██ 44%       ██ 16%       ██ 91%      $94.38   │ │ ██ 61%   518M          2.5G         │
 │ ██ context   ██ 5 hours   ██ 7 days   cost     │ │ ██ PC    this Claude   all sessions │
 ╰────────────────────────────────────────────────╯ ╰───────────────────────────────────╯
@@ -37,8 +37,21 @@ claude plugin install dashboard --marketplace newlife70723/claude-code-dashboard
 The dashboard shows by itself once the mod is loaded.
 
 - `/dashboard` hides it, or shows it again.
+- The title names the model in use, and follows `/model` at once.
 
 Where the terminal is too narrow for both panels, only token usage shows; narrower still, it becomes one plain line.
+
+## With the hand-off mod
+
+The dashboard is one of a series with a hand-off mod (`/handoff`: it writes a short note of the work in hand and starts a fresh conversation from it). Each works alone. Where both are installed, they show as one: a HAND-OFF tab sits on top of the token usage panel, and pressing it runs `/handoff`.
+
+```
+╭────────────╮
+│  HAND-OFF  │
+╭─ TOKEN USAGE · Opus 5.5 ──────╮
+```
+
+The dashboard knows the hand-off mod is there by its `/handoff` command; it holds none of its code. Without it, no tab is drawn.
 
 ## What it needs
 

@@ -18,12 +18,23 @@ import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 // the screen. Where a figure is not to be had, it is left out.
 //
 //   /dashboard   hides the dashboard, or shows it again
+//
+// One of a series with the hand-off mod. Each works alone; where both are
+// installed they show as one: that mod leaves its own button out and this one
+// draws a framed HAND-OFF button above the panels, which presses that mod's /handoff.
+// (It is known to be there by its command being listed.)
 
 const GREEN = '#4ec98a'
 const AMBER = '#e0af4f'
 const RED = '#e5534b'
 const TRACK = '#4a5060'
 const MEMORY_EVERY_MS = 15_000
+/** The HAND-OFF button: its color while the context is under half full, and its label's width in cells. */
+const CALM = '#7aa2f7'
+/** The button's own fill inside its frame, and its label's color under the pointer (on the tint). */
+const KEY_FILL = '#2b3345'
+const KEY_INK = '#1b1f27'
+const BUTTON_CELLS = 12
 
 /** A stretch of one row's text, with how it is drawn. */
 type Piece = { text: string; color?: string; back?: string; isBold?: boolean; isDim?: boolean }
@@ -34,6 +45,9 @@ type Memory = { pc?: number; mineKb?: number; allKb?: number }
 
 const board = {
   isShown: true,
+  /** True where the hand-off mod is installed too: its /handoff is listed. */
+  hasHandoff: false,
+  pressedAt: 0,
   isRunning: false,
   model: '',
   context: undefined as number | undefined,
@@ -215,13 +229,40 @@ async function readUsage($: EngineInterface): Promise<void> {
     board.limits = usage.rateLimits
     board.usd = usage.cost?.usd
   }
-  board.model = (await $.session.model().catch(() => '')) || board.model
+  board.model = nameOf(await $.session.model().catch(() => '')) || board.model
+}
+
+
+/** Looks whether the hand-off mod is there, and draws again where that changed. */
+async function findHandoff($: EngineInterface): Promise<void> {
+  const commands = await $.command.list().catch(() => [])
+  const has = commands.some(one => one.name === 'handoff' || one.name.endsWith(':handoff'))
+  if (has === board.hasHandoff) return
+  board.hasHandoff = has
+  $.ui.invalidate('ui.render')
+}
+
+/** The model's name as a person reads it: `claude-opus-5-5` is Opus 5.5. */
+export function nameOf(model: string): string {
+  const found = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(model)
+  if (found === null) return model
+
+  return `${(found[1] ?? '').charAt(0).toUpperCase()}${(found[1] ?? '').slice(1)} ${found[2]}.${found[3]}`
+}
+
+/** Reads the session's model, and draws again where it changed. */
+async function readModel($: EngineInterface): Promise<void> {
+  const model = nameOf(await $.session.model())
+  if (model === '' || model === board.model) return
+  board.model = model
+  $.ui.invalidate('ui.render')
 }
 
 /** Starts the measuring once: at the session's start, or at the first drawing after a reload. */
 function run($: EngineInterface): void {
   if (board.isRunning) return
   board.isRunning = true
+  void findHandoff($).catch(() => undefined)
   void readUsage($)
     .then(() => $.ui.invalidate('ui.render'))
     .catch(() => undefined)
@@ -260,49 +301,89 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // The model may be changed between turns.
+  // The other mod may be installed or removed between turns; the model changed.
   on('turn.start', ($, e, next) => {
-    void $.session
-      .model()
-      .then(model => {
-        if (model !== '' && model !== board.model) {
-          board.model = model
-          $.ui.invalidate('ui.render')
-        }
-      })
-      .catch(() => undefined)
+    void findHandoff($).catch(() => undefined)
+    void readModel($).catch(() => undefined)
 
     return next(e)
+  })
+
+  // /model switches the model at once, with no turn: read it again as it ends.
+  on('command.run', { command: 'model' }, async ($, e, next) => {
+    const done = await next(e)
+    void readModel($).catch(() => undefined)
+
+    return done
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     // What else is in the band (a survey, another mod's row) stays, above the dashboard.
     const rest = await next(e)
-    if (e.surface !== 'terminal' || e.props.hasSurvey || !board.isShown) return rest
+    if (e.surface !== 'terminal' || e.props.hasSurvey) return rest
     run($)
-    const rows = rowsOf(e.props.bodyColumns)
-    if (rows.length === 0) return rest
-    const { Box, Text } = $.ui.resolve(e)
+    // Hidden, the dashboard still shows the series' button: the other mod left its own out.
+    const rows = board.isShown ? rowsOf(e.props.bodyColumns) : []
+    if (rows.length === 0 && !board.hasHandoff) return rest
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const panels = rows.map((row, at) => (
+      <Text key={`dashboard-${at}`}>
+        {row.map((piece, nth) => (
+          <Text
+            key={`piece-${nth}`}
+            color={piece.color}
+            backgroundColor={piece.back}
+            dimColor={piece.isDim}
+            weight={piece.isBold === true ? 'bold' : undefined}
+          >
+            {piece.text}
+          </Text>
+        ))}
+      </Text>
+    ))
+    if (!board.hasHandoff) {
+      return (
+        <Box flexDirection="column">
+          {rest}
+          <Box key="dashboard" flexDirection="column" marginTop={1}>
+            {panels}
+          </Box>
+        </Box>
+      )
+    }
+    // The HAND-OFF button: on rows of its own directly above the panels, at
+    // their left, in a small frame drawn as theirs are (the same dim, round
+    // border). Its label is colored as the context gauge is from half full.
+    const full = board.context
+    const tint = full === undefined || full < 50 ? CALM : tone(full)
+    // A second press within ten seconds is the same press: one note.
+    const press = (): void => {
+      void (async () => {
+        const now = await $.clock.now()
+        if (now - board.pressedAt < 10_000) return
+        board.pressedAt = now
+        await $.command.run({ command: 'handoff' })
+      })().catch(() => undefined)
+    }
 
     return (
       <Box flexDirection="column">
         {rest}
         <Box key="dashboard" flexDirection="column" marginTop={1}>
-        {rows.map((row, at) => (
-          <Text key={`dashboard-${at}`}>
-            {row.map((piece, nth) => (
-              <Text
-                key={`piece-${nth}`}
-                color={piece.color}
-                backgroundColor={piece.back}
-                dimColor={piece.isDim}
-                weight={piece.isBold === true ? 'bold' : undefined}
-              >
-                {piece.text}
+          <Text dimColor>{`\u256d${'\u2500'.repeat(BUTTON_CELLS)}\u256e`}</Text>
+          <Box flexDirection="row">
+            <Text dimColor>{'\u2502'}</Text>
+            <Button key="hand-off" plain label="Hand-off" onPress={press} hover={{ backgroundColor: tint, color: KEY_INK }}>
+              <Text color={tint} backgroundColor={KEY_FILL} weight="bold">
+                {'  HAND-OFF  '}
               </Text>
-            ))}
-          </Text>
-        ))}
+            </Button>
+            <Text dimColor>{'\u2502'}</Text>
+          </Box>
+          {/* With the panels under it, the button's frame has no bottom edge: the
+              TOKEN USAGE panel's top edge covers it, as a card laid over a tab. */}
+          {rows.length === 0 ? <Text dimColor>{`\u2570${'\u2500'.repeat(BUTTON_CELLS)}\u256f`}</Text> : null}
+          {panels}
         </Box>
       </Box>
     )

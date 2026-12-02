@@ -1,0 +1,310 @@
+import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
+
+// A small dashboard in the band above the prompt: two framed panels, one a
+// topic.
+//
+//   ╭─ TOKEN USAGE · claude-fable-5-2 ───────────────╮ ╭─ MEMORY ──────────────────────────╮
+//   │ ██ 44%       ██ 16%       ██ 91%      $94.38   │ │ ██ 61%   518M          2.5G         │
+//   │ ██ context   ██ 5 hours   ██ 7 days   cost     │ │ ██ PC    this Claude   all sessions │
+//   ╰────────────────────────────────────────────────╯ ╰───────────────────────────────────╯
+//
+// A gauge is an upright bar two rows tall that fills from the bottom: green
+// under 50%, amber from 50%, red above 80%.
+//
+// The token figures are Claude Code's own ($.session.usage, and the
+// session.measure event whenever one moves). The memory figures are asked of
+// Windows (Claude's every fifteen seconds, the PC's once a minute), away from
+// the drawing: a slow answer never holds
+// the screen. Where a figure is not to be had, it is left out.
+//
+//   /dashboard   hides the dashboard, or shows it again
+
+const GREEN = '#4ec98a'
+const AMBER = '#e0af4f'
+const RED = '#e5534b'
+const TRACK = '#4a5060'
+const MEMORY_EVERY_MS = 15_000
+
+/** A stretch of one row's text, with how it is drawn. */
+type Piece = { text: string; color?: string; back?: string; isBold?: boolean; isDim?: boolean }
+type Row = Piece[]
+/** One figure of a panel: its top row (the value) and its bottom row (the name). */
+type Item = [Row, Row]
+type Memory = { pc?: number; mineKb?: number; allKb?: number }
+
+const board = {
+  isShown: true,
+  isRunning: false,
+  model: '',
+  context: undefined as number | undefined,
+  limits: [] as SessionRateLimit[],
+  usd: undefined as number | undefined,
+  memory: {} as Memory,
+}
+
+const tone = (percent: number): string => (percent > 80 ? RED : percent >= 50 ? AMBER : GREEN)
+const widthOf = (row: Row): number => row.reduce((sum, piece) => sum + [...piece.text].length, 0)
+
+/** The upright bar: two cells wide, two rows tall, sixteen steps from the bottom. */
+function bar(percent: number): [Piece, Piece] {
+  const filled = Math.round((Math.max(0, Math.min(100, percent)) / 100) * 16)
+  const color = tone(percent)
+  const row = (eighths: number): Piece => {
+    if (eighths <= 0) return { text: '  ', back: TRACK }
+    if (eighths >= 8) return { text: '██', color }
+    const glyph = String.fromCharCode(0x2580 + eighths)
+
+    return { text: glyph + glyph, color, back: TRACK }
+  }
+
+  return [row(filled - 8), row(Math.min(8, filled))]
+}
+
+function gauge(name: string, value: number | undefined): Item | undefined {
+  if (value === undefined || !Number.isFinite(value)) return undefined
+  const percent = Math.max(0, Math.min(100, value))
+  const [top, bottom] = bar(percent)
+
+  return [
+    [top, { text: ` ${Math.round(percent)}%`, color: tone(percent), isBold: true }],
+    [bottom, { text: ` ${name}`, isDim: true }],
+  ]
+}
+
+function figure(name: string, value: string, color: string): Item {
+  return [[{ text: value, color, isBold: true }], [{ text: name, isDim: true }]]
+}
+
+const sizeOf = (kb: number): string => (kb >= 1024 * 1024 ? `${(kb / 1024 / 1024).toFixed(1)}G` : `${Math.round(kb / 1024)}M`)
+const weightOf = (kb: number): string => (kb >= 2 * 1024 * 1024 ? RED : kb >= 1024 * 1024 ? AMBER : GREEN)
+
+/**
+ * A panel: a frame with its topic in the top edge and two rows inside. Given
+ * more room than it needs (`wide`, the cells inside the frame), its figures
+ * are spread over it.
+ */
+function panel(title: string, items: readonly (Item | undefined)[], wide = 0): Row[] | undefined {
+  const shown = items.filter((item): item is Item => item !== undefined)
+  if (shown.length === 0) return undefined
+  const top: Row = []
+  const bottom: Row = []
+  const needed = shown.reduce((sum, item) => sum + Math.max(widthOf(item[0]), widthOf(item[1])), 0)
+  const gap = shown.length < 2 ? 0 : Math.max(3, Math.floor((wide - needed) / (shown.length - 1)))
+  shown.forEach((item, at) => {
+    const width = Math.max(widthOf(item[0]), widthOf(item[1])) + (at === shown.length - 1 ? 0 : gap)
+    top.push(...item[0], { text: ' '.repeat(width - widthOf(item[0])) })
+    bottom.push(...item[1], { text: ' '.repeat(width - widthOf(item[1])) })
+  })
+  const inner = Math.max(widthOf(top), [...title].length + 2, wide)
+  const edge = (text: string): Piece => ({ text, isDim: true })
+
+  return [
+    [edge('╭─ '), { text: title, isBold: true }, edge(` ${'─'.repeat(Math.max(0, inner - [...title].length - 1))}╮`)],
+    [edge('│ '), ...top, { text: ' '.repeat(inner - widthOf(top)) }, edge(' │')],
+    [edge('│ '), ...bottom, { text: ' '.repeat(inner - widthOf(bottom)) }, edge(' │')],
+    [edge(`╰${'─'.repeat(inner + 2)}╯`)],
+  ]
+}
+
+const limitOf = (kind: string): number | undefined => board.limits.find(one => one.kind === kind)?.percentUsed
+
+/** The dashboard's rows for a band this many columns wide. */
+export function rowsOf(columns: number | undefined): Row[] {
+  const usageOf = (wide = 0): Row[] | undefined =>
+    panel(board.model === '' ? 'TOKEN USAGE' : `TOKEN USAGE · ${board.model}`, [
+    gauge('context', board.context),
+    gauge('5 hours', limitOf('five_hour')),
+    gauge('7 days', limitOf('seven_day')),
+    board.usd === undefined ? undefined : figure('cost', `$${board.usd.toFixed(2)}`, board.usd >= 5 ? RED : board.usd >= 1 ? AMBER : GREEN),
+  ], wide)
+  const { pc, mineKb, allKb } = board.memory
+  const memoryOf = (wide = 0): Row[] | undefined =>
+    panel('MEMORY', [
+    gauge('PC', pc),
+    mineKb === undefined ? undefined : figure('this Claude', sizeOf(mineKb), weightOf(mineKb)),
+    allKb === undefined ? undefined : figure('all sessions', sizeOf(allKb), weightOf(allKb)),
+  ], wide)
+  const usage = usageOf()
+  const memory = memoryOf()
+  const panels = [usage, memory].filter((one): one is Row[] => one !== undefined)
+  if (panels.length === 0) return []
+  const room = columns === undefined ? Infinity : columns
+  // Side by side where both fit; else the first alone; else one plain line.
+  const fitting = panels.reduce((sum, one) => sum + widthOf(one[0] ?? []) + 1, -1) <= room ? panels : panels.slice(0, 1)
+  if (widthOf(fitting[0]?.[0] ?? []) > room) {
+    const parts = [
+      board.context === undefined ? '' : `context ${Math.round(board.context)}%`,
+      limitOf('five_hour') === undefined ? '' : `5h ${Math.round(limitOf('five_hour') ?? 0)}%`,
+      limitOf('seven_day') === undefined ? '' : `7d ${Math.round(limitOf('seven_day') ?? 0)}%`,
+      pc === undefined ? '' : `PC ${Math.round(pc)}%`,
+    ].filter(part => part !== '')
+
+    return [[{ text: parts.join('  '), isDim: true }]]
+  }
+
+  return [0, 1, 2, 3].map(row => fitting.flatMap((one, at) => [...(at === 0 ? [] : [{ text: ' ' }]), ...(one[row] ?? [])]))
+}
+
+// The slow question, once a minute (PowerShell takes a second or two to
+// start): one line of this PC's memory in KB (all, free) and the process id of
+// this Claude, found by walking up from the asking process to the first
+// claude.exe above it.
+const ASK_PC = [
+  '$o = Get-CimInstance Win32_OperatingSystem',
+  '$at = $PID; $mine = 0',
+  'for ($i = 0; $i -lt 6; $i++) { $p = Get-CimInstance Win32_Process -Filter "ProcessId=$at"; if (-not $p) { break }; if ($p.Name -eq "claude.exe") { $mine = $at; break }; $at = $p.ParentProcessId }',
+  'Write-Output "$($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory) $mine"',
+].join('; ')
+const PC_EVERY_MS = 60_000
+
+const pc = { askedAt: 0, percent: undefined as number | undefined, minePid: 0 }
+
+async function askPc($: EngineInterface): Promise<void> {
+  const ran = await $.process
+    .run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', ASK_PC], { timeoutMs: 8000 })
+    .catch(() => undefined)
+  const found = ran !== undefined && ran.exitCode === 0 ? /(\d+)\s+(\d+)\s+(\d+)/.exec(ran.stdout) : null
+  if (found === null) return
+  const [total, free] = [Number(found[1]), Number(found[2])]
+  pc.percent = total > 0 ? ((total - free) / total) * 100 : undefined
+  pc.minePid = Number(found[3])
+}
+
+/** The quick question, every fifteen seconds: each Claude process, its id and its memory in KB. */
+async function askClaude($: EngineInterface): Promise<[number, number][]> {
+  const ran = await $.process
+    .run(['tasklist', '/FI', 'IMAGENAME eq claude.exe', '/FO', 'CSV', '/NH'], { timeoutMs: 5000 })
+    .catch(() => undefined)
+  if (ran === undefined || ran.exitCode !== 0) return []
+
+  // "claude.exe","19612","Console","1","517,224 K"
+  return ran.stdout
+    .split(/\r?\n/)
+    .map(line => /^"[^"]*","(\d+)","[^"]*","[^"]*","([\d.,\s]+)K"/.exec(line))
+    .filter(found => found !== null)
+    .map(found => [Number(found[1]), Number((found[2] ?? '').replace(/[^\d]/g, ''))])
+}
+
+async function measureMemory($: EngineInterface): Promise<void> {
+  if (!board.isShown) return
+  const now = await $.clock.now()
+  if (now - pc.askedAt >= PC_EVERY_MS) {
+    pc.askedAt = now
+    await askPc($)
+  }
+  const claudes = await askClaude($)
+  const mine = claudes.find(one => one[0] === pc.minePid)?.[1] ?? 0
+  const all = claudes.reduce((sum, one) => sum + one[1], 0)
+  const next: Memory = {
+    pc: pc.percent,
+    mineKb: mine > 0 ? mine : undefined,
+    allKb: all > 0 ? all : undefined,
+  }
+  const was = board.memory
+  board.memory = next
+  // Drawn again only where a figure on screen reads differently.
+  const reads = (one: Memory): string =>
+    `${Math.round(one.pc ?? -1)} ${one.mineKb === undefined ? '' : sizeOf(one.mineKb)} ${one.allKb === undefined ? '' : sizeOf(one.allKb)}`
+  if (reads(was) !== reads(next)) $.ui.invalidate('ui.render')
+}
+
+async function readUsage($: EngineInterface): Promise<void> {
+  const usage = await $.session.usage().catch(() => undefined)
+  if (usage !== undefined) {
+    board.context = usage.context.percent
+    board.limits = usage.rateLimits
+    board.usd = usage.cost?.usd
+  }
+  board.model = (await $.session.model().catch(() => '')) || board.model
+}
+
+/** Starts the measuring once: at the session's start, or at the first drawing after a reload. */
+function run($: EngineInterface): void {
+  if (board.isRunning) return
+  board.isRunning = true
+  void readUsage($)
+    .then(() => $.ui.invalidate('ui.render'))
+    .catch(() => undefined)
+  void measureMemory($).catch(() => undefined)
+  try {
+    $.clock.every(MEMORY_EVERY_MS, () => void measureMemory($).catch(() => undefined))
+  } catch {
+    // no clock: the memory figures stay as first measured
+  }
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    run($)
+    await $.command
+      .register({ name: 'dashboard', description: 'Hide the dashboard above the prompt, or show it again' })
+      .catch(() => undefined)
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'dashboard' }, $ => {
+    board.isShown = !board.isShown
+    $.ui.invalidate('ui.render')
+    if (board.isShown) void measureMemory($).catch(() => undefined)
+
+    return { text: board.isShown ? 'The dashboard is shown.' : 'The dashboard is hidden. /dashboard shows it again.' }
+  })
+
+  on('session.measure', ($, e, next) => {
+    board.context = e.context.percent
+    board.limits = e.rateLimits
+    board.usd = e.cost?.usd
+    $.ui.invalidate('ui.render')
+
+    return next(e)
+  })
+
+  // The model may be changed between turns.
+  on('turn.start', ($, e, next) => {
+    void $.session
+      .model()
+      .then(model => {
+        if (model !== '' && model !== board.model) {
+          board.model = model
+          $.ui.invalidate('ui.render')
+        }
+      })
+      .catch(() => undefined)
+
+    return next(e)
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    // What else is in the band (a survey, another mod's row) stays, above the dashboard.
+    const rest = await next(e)
+    if (e.surface !== 'terminal' || e.props.hasSurvey || !board.isShown) return rest
+    run($)
+    const rows = rowsOf(e.props.bodyColumns)
+    if (rows.length === 0) return rest
+    const { Box, Text } = $.ui.resolve(e)
+
+    return (
+      <Box flexDirection="column">
+        {rest}
+        <Box key="dashboard" flexDirection="column" marginTop={1}>
+        {rows.map((row, at) => (
+          <Text key={`dashboard-${at}`}>
+            {row.map((piece, nth) => (
+              <Text
+                key={`piece-${nth}`}
+                color={piece.color}
+                backgroundColor={piece.back}
+                dimColor={piece.isDim}
+                weight={piece.isBold === true ? 'bold' : undefined}
+              >
+                {piece.text}
+              </Text>
+            ))}
+          </Text>
+        ))}
+        </Box>
+      </Box>
+    )
+  })
+}

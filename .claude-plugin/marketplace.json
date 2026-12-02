@@ -1,0 +1,5 @@
+{
+  "name": "claude-code-dashboard",
+  "owner": { "name": "newlife70723" },
+  "plugins": [{ "name": "dashboard", "source": "./" }]
+}

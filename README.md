@@ -32,8 +32,6 @@ From a shell:
 claude plugin install dashboard --marketplace newlife70723/claude-code-dashboard
 ```
 
-This repository is private: the install works only for people who can read it on GitHub and whose computer already holds a git login for github.com. The install never asks for one.
-
 ## Use
 
 The dashboard shows by itself once the mod is loaded.

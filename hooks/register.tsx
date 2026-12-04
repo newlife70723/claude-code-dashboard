@@ -292,6 +292,14 @@ export const register: Register = on => {
     await $.command
       .register({ name: 'dashboard', description: 'Hide the dashboard above the prompt, or show it again' })
       .catch(() => undefined)
+    // The hand-off mod may register /handoff after this mod first looked:
+    // look again now, and once more a moment later, so its tab is never left undrawn.
+    void findHandoff($).catch(() => undefined)
+    try {
+      $.clock.after(1000, () => void findHandoff($).catch(() => undefined))
+    } catch {
+      // no clock: the next turn looks again
+    }
 
     return next(e)
   })

@@ -1,12 +1,12 @@
 import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 
-// A small dashboard in the band above the prompt: two framed panels, one a
-// topic.
+// A small dashboard in the band above the prompt: one row of framed boxes,
+// two panels of figures (one a topic) and a CLEAN key just before MEMORY.
 //
-//   ╭─ TOKEN USAGE · claude-fable-5-2 ───────────────╮ ╭─ MEMORY ──────────────────────────╮
-//   │ ██ 44%       ██ 16%       ██ 91%      $94.38   │ │ ██ 61%   518M          2.5G         │
-//   │ ██ context   ██ 5 hours   ██ 7 days   cost     │ │ ██ PC    this Claude   all sessions │
-//   ╰────────────────────────────────────────────────╯ ╰───────────────────────────────────╯
+//   ╭─ TOKEN USAGE · Opus 5.5 ──────────────────╮ ╭─ CLEAN ─╮ ╭─ MEMORY ────────────────────────────╮
+//   │ ██ 44%       ██ 16%       ██ 91%   $94.38 │ │ ✧ OPEN  │ │ ██ 61%   518M          2.5G         │
+//   │ ██ context   ██ 5 hours   ██ 7 days cost  │ │         │ │ ██ PC    this Claude   all sessions │
+//   ╰───────────────────────────────────────────╯ ╰─────────╯ ╰─────────────────────────────────────╯
 //
 // A gauge is an upright bar two rows tall that fills from the bottom: green
 // under 50%, amber from 50%, red above 80%.
@@ -21,13 +21,18 @@ import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 //
 // One of a series with the hand-off mod. Each works alone; where both are
 // installed they show as one: that mod leaves its own button out and this one
-// draws a framed HAND-OFF button above the panels, which presses that mod's /handoff.
+// draws a HAND-OFF box first in the row, framed as the panels are, with two
+// keys: ► RUN (that mod's /handoff) over ≡ SETTING (/handoff setup).
 // (It is known to be there by its command being listed.)
 //
-// A CLEAN tab sits on the MEMORY panel the same way: pressing it opens a
-// window (scripts/clean.ps1) that lists what holds this PC's memory and frees
-// what the programs picked there hold but do not use. It frees nothing by
-// itself.
+//   ╭─ HAND-OFF ─╮ ╭─ TOKEN USAGE · … ─╮ ╭─ CLEAN ─╮ ╭─ MEMORY ─╮
+//   │ ► RUN      │ │ …                 │ │ ✧ OPEN  │ │ …        │
+//   │ ≡ SETTING  │ │ …                 │ │         │ │ …        │
+//   ╰────────────╯ ╰───────────────────╯ ╰─────────╯ ╰──────────╯
+//
+// A CLEAN box sits just before MEMORY the same way: ✧ OPEN opens a window
+// (scripts/clean.ps1) that lists what holds this PC's memory and frees what
+// the programs picked there hold but do not use. It frees nothing by itself.
 
 const GREEN = '#4ec98a'
 const AMBER = '#e0af4f'
@@ -37,18 +42,20 @@ const MEMORY_EVERY_MS = 15_000
 /** The HAND-OFF button: its color while the context is under half full, and its label's width in cells. */
 const CALM = '#7aa2f7'
 /** The button's own fill inside its frame, and its label's color under the pointer (on the tint). */
-const KEY_FILL = '#2b3345'
-const KEY_INK = '#1b1f27'
-const BUTTON_CELLS = 12
-const HANDOFF_LABEL = ' HAND-OFF  '
-/** The hand-off tab's other part, in the same area in front of its label: three bars for its settings. */
-const SETUP_LABEL = ' \u2261 '
-/** The settings mark's cells: a space and the three bars (no emoji: one cell, in the label's color). */
-const SETUP_CELLS = 3
-const CLEAN_LABEL = '  CLEAN  '
+/**
+ * The keys' icons, one per key. Each must be ONE cell wide in the terminal:
+ * plain symbols with no emoji form (an emoji is drawn two cells wide and
+ * would push the frame's right edge out). Swap them here.
+ */
+const RUN_ICON = '\u25ba' // U+25BA, black right-pointing pointer
+const SETTING_ICON = '\u2261' // U+2261, three bars
+const CLEAN_ICON = '\u2727' // U+2727, white four-pointed star
+const RUN_LABEL = `${RUN_ICON} RUN`
+const SETTING_LABEL = `${SETTING_ICON} SETTING`
+const CLEAN_LABEL = `${CLEAN_ICON} OPEN`
 
-/** A stretch of one row's text, with how it is drawn. */
-type Piece = { text: string; color?: string; back?: string; isBold?: boolean; isDim?: boolean }
+/** A stretch of one row's text, with how it is drawn; with `press`, it is a key. */
+type Piece = { text: string; color?: string; back?: string; isBold?: boolean; isDim?: boolean; press?: () => void; name?: string; key?: string }
 type Row = Piece[]
 /** One figure of a panel: its top row (the value) and its bottom row (the name). */
 type Item = [Row, Row]
@@ -121,21 +128,56 @@ function panel(title: string, items: readonly (Item | undefined)[], wide = 0): R
     top.push(...item[0], { text: ' '.repeat(width - widthOf(item[0])) })
     bottom.push(...item[1], { text: ' '.repeat(width - widthOf(item[1])) })
   })
-  const inner = Math.max(widthOf(top), [...title].length + 2, wide)
+  return frame(title, top, bottom, wide)
+}
+
+/** The frame every box of the band shares: its topic in the top edge, two rows inside; four rows in all. */
+function frame(title: string, top: Row, bottom: Row, wide = 0): Row[] {
+  const inner = Math.max(widthOf(top), widthOf(bottom), [...title].length + 2, wide)
   const edge = (text: string): Piece => ({ text, isDim: true })
+  // A row ending in a key: the key takes the row's free room, so all of the line is pressable.
+  const fill = (row: Row): Row => {
+    const room = inner - widthOf(row)
+    const last = row[row.length - 1]
+    if (room <= 0) return row
+    if (last?.press !== undefined) return [...row.slice(0, -1), { ...last, text: last.text + ' '.repeat(room) }]
+
+    return [...row, { text: ' '.repeat(room) }]
+  }
 
   return [
     [edge('╭─ '), { text: title, isBold: true }, edge(` ${'─'.repeat(Math.max(0, inner - [...title].length - 1))}╮`)],
-    [edge('│ '), ...top, { text: ' '.repeat(inner - widthOf(top)) }, edge(' │')],
-    [edge('│ '), ...bottom, { text: ' '.repeat(inner - widthOf(bottom)) }, edge(' │')],
+    [edge('│ '), ...fill(top), edge(' │')],
+    [edge('│ '), ...fill(bottom), edge(' │')],
     [edge(`╰${'─'.repeat(inner + 2)}╯`)],
   ]
 }
 
+/** A key on a box's row. */
+const keyPiece = (key: string, name: string, label: string, color: string, press: () => void): Piece => ({
+  text: label,
+  color,
+  isBold: true,
+  press,
+  name,
+  key,
+})
+
+/** The keys the band may hold; each is drawn only where it is given. */
+export type Keys = {
+  handoff?: { color: string; run: () => void; setting: () => void }
+  clean?: { color: string; press: () => void }
+}
+
 const limitOf = (kind: string): number | undefined => board.limits.find(one => one.kind === kind)?.percentUsed
 
-/** The dashboard's rows for a band this many columns wide. */
-export function rowsOf(columns: number | undefined): Row[] {
+/**
+ * The dashboard's rows for a band this many columns wide: one row of framed
+ * boxes, HAND-OFF · TOKEN USAGE · CLEAN · MEMORY, each four rows tall. Where
+ * they do not all fit, CLEAN and MEMORY go first, then TOKEN USAGE (its
+ * figures then show as one plain line); HAND-OFF stays.
+ */
+export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
   const usageOf = (wide = 0): Row[] | undefined =>
     panel(board.model === '' ? 'TOKEN USAGE' : `TOKEN USAGE · ${board.model}`, [
     gauge('context', board.context),
@@ -150,25 +192,41 @@ export function rowsOf(columns: number | undefined): Row[] {
     mineKb === undefined ? undefined : figure('this Claude', sizeOf(mineKb), weightOf(mineKb)),
     allKb === undefined ? undefined : figure('all sessions', sizeOf(allKb), weightOf(allKb)),
   ], wide)
-  const usage = usageOf()
-  const memory = memoryOf()
-  const panels = [usage, memory].filter((one): one is Row[] => one !== undefined)
-  if (panels.length === 0) return []
+  const usage = board.isShown ? usageOf() : undefined
+  const memory = board.isShown ? memoryOf() : undefined
+  const handoff =
+    keys.handoff === undefined
+      ? undefined
+      : frame(
+          'HAND-OFF',
+          [keyPiece('hand-off', 'Hand-off', RUN_LABEL, keys.handoff.color, keys.handoff.run)],
+          [keyPiece('hand-off-setup', 'Hand-off settings', SETTING_LABEL, keys.handoff.color, keys.handoff.setting)],
+        )
+  // CLEAN goes with MEMORY: shown only where that panel is.
+  const clean =
+    keys.clean === undefined || memory === undefined
+      ? undefined
+      : frame('CLEAN', [keyPiece('clean', 'Clean', CLEAN_LABEL, keys.clean.color, keys.clean.press)], [])
   const room = columns === undefined ? Infinity : columns
-  // Side by side where both fit; else the first alone; else one plain line.
-  const fitting = panels.reduce((sum, one) => sum + widthOf(one[0] ?? []) + 1, -1) <= room ? panels : panels.slice(0, 1)
-  if (widthOf(fitting[0]?.[0] ?? []) > room) {
-    const parts = [
-      board.context === undefined ? '' : `context ${Math.round(board.context)}%`,
-      limitOf('five_hour') === undefined ? '' : `5h ${Math.round(limitOf('five_hour') ?? 0)}%`,
-      limitOf('seven_day') === undefined ? '' : `7d ${Math.round(limitOf('seven_day') ?? 0)}%`,
-      pc === undefined ? '' : `PC ${Math.round(pc)}%`,
-    ].filter(part => part !== '')
+  const widthOfBoxes = (boxes: Row[][]): number => boxes.reduce((sum, one) => sum + widthOf(one[0] ?? []) + 1, -1)
+  const present = (boxes: (Row[] | undefined)[]): Row[][] => boxes.filter((one): one is Row[] => one !== undefined)
+  const side = (boxes: Row[][]): Row[] =>
+    [0, 1, 2, 3].map(row => boxes.flatMap((one, at) => [...(at === 0 ? [] : [{ text: ' ' }]), ...(one[row] ?? [])]))
+  const all = present([handoff, usage, clean, memory])
+  if (all.length === 0) return []
+  if (widthOfBoxes(all) <= room) return side(all)
+  const some = present([handoff, usage])
+  if (usage !== undefined && widthOfBoxes(some) <= room) return side(some)
+  // Too narrow for the figures' boxes: HAND-OFF alone, and the figures as one plain line.
+  const parts = [
+    board.context === undefined ? '' : `context ${Math.round(board.context)}%`,
+    limitOf('five_hour') === undefined ? '' : `5h ${Math.round(limitOf('five_hour') ?? 0)}%`,
+    limitOf('seven_day') === undefined ? '' : `7d ${Math.round(limitOf('seven_day') ?? 0)}%`,
+    pc === undefined ? '' : `PC ${Math.round(pc)}%`,
+  ].filter(part => part !== '')
+  const line: Row[] = !board.isShown || parts.length === 0 ? [] : [[{ text: parts.join('  '), isDim: true }]]
 
-    return [[{ text: parts.join('  '), isDim: true }]]
-  }
-
-  return [0, 1, 2, 3].map(row => fitting.flatMap((one, at) => [...(at === 0 ? [] : [{ text: ' ' }]), ...(one[row] ?? [])]))
+  return [...(handoff === undefined ? [] : handoff), ...line]
 }
 
 // The slow question, once a minute (PowerShell takes a second or two to
@@ -342,131 +400,85 @@ export const register: Register = on => {
     const rest = await next(e)
     if (e.surface !== 'terminal' || e.props.hasSurvey) return rest
     run($)
-    // Hidden, the dashboard still shows the series' button: the other mod left its own out.
-    const rows = board.isShown ? rowsOf(e.props.bodyColumns) : []
-    if (rows.length === 0 && !board.hasHandoff) return rest
-    const { Box, Button, Text } = $.ui.resolve(e)
-    const panels = rows.map((row, at) => (
-      <Text key={`dashboard-${at}`}>
-        {row.map((piece, nth) => (
-          <Text
-            key={`piece-${nth}`}
-            color={piece.color}
-            backgroundColor={piece.back}
-            dimColor={piece.isDim}
-            weight={piece.isBold === true ? 'bold' : undefined}
-          >
-            {piece.text}
-          </Text>
-        ))}
-      </Text>
-    ))
-    // A tab: a button in a small frame drawn as the panels are (the same dim,
-    // round border), its label on a fill of its own and colored by its gauge.
-    // Over a panel it has no bottom edge: the panel's top edge covers it, as a
-    // card laid over a tab; with nothing under it, it is closed.
-    // A tab may hold a second, smaller part in front of the first, on the same
-    // fill with no rule between (the hand-off's settings mark): one area, two buttons.
-    type Part = { key: string; label: string; name: string; press: () => void }
-    const tab = (key: string, label: string, tint: string, press: () => void, second?: Part): { top: string; width: number; bottom: string; side: JSX.Element } => ({
-      top: `\u256d${'\u2500'.repeat(label.length + (second === undefined ? 0 : SETUP_CELLS))}\u256e`,
-      bottom: `\u2570${'\u2500'.repeat(label.length + (second === undefined ? 0 : SETUP_CELLS))}\u256f`,
-      width: label.length + 2 + (second === undefined ? 0 : SETUP_CELLS),
-      side: (
-        <Box key={`${key}-side`} flexDirection="row">
-          <Text dimColor>{'\u2502'}</Text>
-          {second === undefined ? null : (
-            <Button key={second.key} plain label={second.name} onPress={second.press}>
-              <Text color={tint}>
-                {second.label}
-              </Text>
-            </Button>
-          )}
-          <Button key={key} plain label={key === 'clean' ? 'Clean' : 'Hand-off'} onPress={press}>
-            <Text color={tint} weight="bold">
-              {label}
-            </Text>
-          </Button>
-          <Text dimColor>{'\u2502'}</Text>
-        </Box>
-      ),
-    })
-
-    // HAND-OFF, over the TOKEN USAGE panel: only with the hand-off mod, whose
-    // /handoff it presses. A second press within ten seconds is the same press.
+    // The keys. HAND-OFF only with the hand-off mod, whose /handoff its RUN
+    // presses (a second press within ten seconds is the same press) and whose
+    // setup its SETTING opens; drawn even while the dashboard is hidden, since
+    // that mod then leaves its own button out. Colored by the context's gauge.
     const full = board.context
-    const handoffTab = board.hasHandoff
-      ? tab('hand-off', HANDOFF_LABEL, full === undefined || full < 50 ? CALM : tone(full), () => {
-          void (async () => {
-            const now = await $.clock.now()
-            if (now - board.pressedAt < 10_000) return
-            board.pressedAt = now
-            await $.command.run({ command: 'handoff' })
-          })().catch(() => undefined)
-        }, {
-          // Its settings, in the same tab: the hand-off mod's setup dialog.
-          key: 'hand-off-setup',
-          label: SETUP_LABEL,
-          name: 'Hand-off settings',
-          press: () => void $.command.run({ command: 'handoff', args: 'setup' }).catch(() => undefined),
-        })
-      : undefined
-
-    // CLEAN, over the MEMORY panel, wherever that panel shows: it opens the
-    // cleaning window in a console of its own.
-    const memoryAt = rows.length === 0 ? -1 : (rows[0] ?? []).map(piece => piece.text).join('').indexOf('\u256d\u2500 MEMORY')
-    const pcUsed = board.memory.pc
-    const cleanTab =
-      memoryAt < 0
-        ? undefined
-        : tab('clean', CLEAN_LABEL, pcUsed === undefined || pcUsed < 50 ? CALM : tone(pcUsed), () => {
+    const handoff: Keys['handoff'] = board.hasHandoff
+      ? {
+          color: full === undefined || full < 50 ? CALM : tone(full),
+          run: () => {
             void (async () => {
               const now = await $.clock.now()
-              if (now - board.cleanAt < 3000) return
-              board.cleanAt = now
-              const script = `${$.plugin.root}/scripts/clean.ps1`.replace(/\//g, '\\')
-              await $.process.run(
-                [
-                  'powershell.exe',
-                  '-NoProfile',
-                  '-NonInteractive',
-                  '-Command',
-                  `Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','"${script}"'`,
-                ],
-                { timeoutMs: 15_000 },
-              )
-              // The PC's figure is asked again at the next measuring, a minute early.
-              pc.askedAt = 0
+              if (now - board.pressedAt < 10_000) return
+              board.pressedAt = now
+              await $.command.run({ command: 'handoff' })
             })().catch(() => undefined)
-          })
-
-    if (handoffTab === undefined && cleanTab === undefined) {
-      return (
-        <Box flexDirection="column">
-          {rest}
-          <Box key="dashboard" flexDirection="column" marginTop={1}>
-            {panels}
-          </Box>
-        </Box>
-      )
+          },
+          setting: () => void $.command.run({ command: 'handoff', args: 'setup' }).catch(() => undefined),
+        }
+      : undefined
+    // CLEAN, just before MEMORY: it opens the cleaning window in a console of its own.
+    const pcUsed = board.memory.pc
+    const clean: Keys['clean'] = {
+      color: pcUsed === undefined || pcUsed < 50 ? CALM : tone(pcUsed),
+      press: () => {
+        void (async () => {
+          const now = await $.clock.now()
+          if (now - board.cleanAt < 3000) return
+          board.cleanAt = now
+          const script = `${$.plugin.root}/scripts/clean.ps1`.replace(/\//g, '\\')
+          await $.process.run(
+            [
+              'powershell.exe',
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              `Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','"${script}"'`,
+            ],
+            { timeoutMs: 15_000 },
+          )
+          // The PC's figure is asked again at the next measuring, a minute early.
+          pc.askedAt = 0
+        })().catch(() => undefined)
+      },
     }
-    // The tabs' two rows: HAND-OFF at the left edge, CLEAN where MEMORY starts.
-    const lead = handoffTab === undefined ? 0 : handoffTab.width
-    const gap = cleanTab === undefined ? 0 : Math.max(1, memoryAt - lead)
-    const tops = `${handoffTab?.top ?? ''}${cleanTab === undefined ? '' : `${' '.repeat(gap)}${cleanTab.top}`}`
+    const rows = rowsOf(e.props.bodyColumns, { handoff, clean })
+    if (rows.length === 0) return rest
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const textOf = (piece: Piece, key: string): JSX.Element => (
+      <Text key={key} color={piece.color} backgroundColor={piece.back} dimColor={piece.isDim} weight={piece.isBold === true ? 'bold' : undefined}>
+        {piece.text}
+      </Text>
+    )
+    // A row with keys is laid out piece by piece, each key a button; a row
+    // without is one line of text, as before.
+    const lines = rows.map((row, at) =>
+      row.some(piece => piece.press !== undefined) ? (
+        <Box key={`dashboard-${at}`} flexDirection="row">
+          {row.map((piece, nth) =>
+            piece.press === undefined ? (
+              textOf(piece, `piece-${nth}`)
+            ) : (
+              <Button key={piece.key ?? `key-${nth}`} plain label={piece.name ?? piece.text} onPress={piece.press}>
+                {textOf(piece, `label-${nth}`)}
+              </Button>
+            ),
+          )}
+        </Box>
+      ) : (
+        <Box key={`dashboard-${at}`} flexDirection="row">
+          <Text>{row.map((piece, nth) => textOf(piece, `piece-${nth}`))}</Text>
+        </Box>
+      ),
+    )
 
     return (
       <Box flexDirection="column">
         {rest}
         <Box key="dashboard" flexDirection="column" marginTop={1}>
-          <Text dimColor>{tops}</Text>
-          <Box flexDirection="row">
-            {handoffTab?.side}
-            {cleanTab === undefined ? null : <Text>{' '.repeat(gap)}</Text>}
-            {cleanTab?.side}
-          </Box>
-          {rows.length === 0 && handoffTab !== undefined ? <Text dimColor>{handoffTab.bottom}</Text> : null}
-          {panels}
+          {lines}
         </Box>
       </Box>
     )

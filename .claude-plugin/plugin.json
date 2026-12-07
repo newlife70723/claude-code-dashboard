@@ -1,5 +1,5 @@
 {
   "name": "dashboard",
   "version": "0.2.0",
-  "description": "A small dashboard above the prompt: token usage (context, the 5-hour and 7-day limits, the cost) and memory (this PC's, this Claude's, all Claude sessions') as upright gauges in two framed panels. With the hand-off mod installed too, its HAND-OFF button is drawn above them"
+  "description": "A small dashboard above the prompt: token usage (context, the 5-hour and 7-day limits, the cost) and memory (this PC's, this Claude's, all Claude sessions') as upright gauges, in one row of framed boxes with a CLEAN key beside the memory panel. With the hand-off mod installed too, a HAND-OFF box (RUN, SETTING) comes first in the row"
 }

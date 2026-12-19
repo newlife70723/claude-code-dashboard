@@ -13,8 +13,8 @@ import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 //
 // The token figures are Claude Code's own ($.session.usage, and the
 // session.measure event whenever one moves). The memory figures are asked of
-// Windows (Claude's every fifteen seconds, the PC's once a minute), away from
-// the drawing: a slow answer never holds
+// Windows or macOS (Claude's every fifteen seconds, the machine's once a
+// minute), away from the drawing: a slow answer never holds
 // the screen. Where a figure is not to be had, it is left out.
 //
 //   /dashboard   hides the dashboard, or shows it again
@@ -33,6 +33,7 @@ import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 // A CLEAN box sits just before MEMORY the same way: ✧ OPEN opens a window
 // (scripts/clean.ps1) that lists what holds this PC's memory and frees what
 // the programs picked there hold but do not use. It frees nothing by itself.
+// Windows only: macOS has no call that trims another program's memory.
 
 const GREEN = '#4ec98a'
 const AMBER = '#e0af4f'
@@ -41,6 +42,8 @@ const TRACK = '#4a5060'
 const MEMORY_EVERY_MS = 15_000
 /** The HAND-OFF button: its color while the context is under half full, and its label's width in cells. */
 const CALM = '#7aa2f7'
+/** The boxes' titles: a blue about as far from black as from white, so it reads on either ground. */
+const TITLE = '#4078e0'
 /** The button's own fill inside its frame, and its label's color under the pointer (on the tint). */
 /**
  * The keys' icons, one per key. Each must be ONE cell wide in the terminal:
@@ -68,23 +71,33 @@ const board = {
   pressedAt: 0,
   cleanAt: 0,
   isRunning: false,
+  isMeasuring: false,
   model: '',
   context: undefined as number | undefined,
   limits: [] as SessionRateLimit[],
   usd: undefined as number | undefined,
   memory: {} as Memory,
+  /** True on macOS: its own questions, its gauge named Mac, and no CLEAN. */
+  isMac: false,
 }
 
 const tone = (percent: number): string => (percent > 80 ? RED : percent >= 50 ? AMBER : GREEN)
 const widthOf = (row: Row): number => row.reduce((sum, piece) => sum + [...piece.text].length, 0)
 
-/** The upright bar: two cells wide, two rows tall, sixteen steps from the bottom. */
-function bar(percent: number): [Piece, Piece] {
+/**
+ * The upright bar: two cells wide, two rows tall, sixteen steps from the bottom.
+ * Every cell has a ground of the bar's own: a font's block glyphs can be lower
+ * than the cell (Menlo's end 2.5 px short of the top at 16), and what shows there must not
+ * be the terminal's ground. So a full cell is ground alone, with no glyph. A
+ * partly filled one is a glyph from the bottom (those reach the bottom edge, so it
+ * joins the full cell under it) on the track; one from the top would leave a line.
+ */
+export function bar(percent: number): [Piece, Piece] {
   const filled = Math.round((Math.max(0, Math.min(100, percent)) / 100) * 16)
   const color = tone(percent)
   const row = (eighths: number): Piece => {
     if (eighths <= 0) return { text: '  ', back: TRACK }
-    if (eighths >= 8) return { text: '██', color }
+    if (eighths >= 8) return { text: '  ', back: color }
     const glyph = String.fromCharCode(0x2580 + eighths)
 
     return { text: glyph + glyph, color, back: TRACK }
@@ -146,7 +159,7 @@ function frame(title: string, top: Row, bottom: Row, wide = 0): Row[] {
   }
 
   return [
-    [edge('╭─ '), { text: title, isBold: true }, edge(` ${'─'.repeat(Math.max(0, inner - [...title].length - 1))}╮`)],
+    [edge('╭─ '), { text: title, color: TITLE, isBold: true }, edge(` ${'─'.repeat(Math.max(0, inner - [...title].length - 1))}╮`)],
     [edge('│ '), ...fill(top), edge(' │')],
     [edge('│ '), ...fill(bottom), edge(' │')],
     [edge(`╰${'─'.repeat(inner + 2)}╯`)],
@@ -188,7 +201,7 @@ export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
   const { pc, mineKb, allKb } = board.memory
   const memoryOf = (wide = 0): Row[] | undefined =>
     panel('MEMORY', [
-    gauge('PC', pc),
+    gauge(board.isMac ? 'Mac' : 'PC', pc),
     mineKb === undefined ? undefined : figure('this Claude', sizeOf(mineKb), weightOf(mineKb)),
     allKb === undefined ? undefined : figure('all sessions', sizeOf(allKb), weightOf(allKb)),
   ], wide)
@@ -202,7 +215,7 @@ export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
           [keyPiece('hand-off', 'Hand-off', RUN_LABEL, keys.handoff.color, keys.handoff.run)],
           [keyPiece('hand-off-setup', 'Hand-off settings', SETTING_LABEL, keys.handoff.color, keys.handoff.setting)],
         )
-  // CLEAN goes with MEMORY: shown only where that panel is.
+  // CLEAN goes with MEMORY: shown only where that panel is (and never on macOS, where no key is given).
   const clean =
     keys.clean === undefined || memory === undefined
       ? undefined
@@ -222,7 +235,7 @@ export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
     board.context === undefined ? '' : `context ${Math.round(board.context)}%`,
     limitOf('five_hour') === undefined ? '' : `5h ${Math.round(limitOf('five_hour') ?? 0)}%`,
     limitOf('seven_day') === undefined ? '' : `7d ${Math.round(limitOf('seven_day') ?? 0)}%`,
-    pc === undefined ? '' : `PC ${Math.round(pc)}%`,
+    pc === undefined ? '' : `${board.isMac ? 'Mac' : 'PC'} ${Math.round(pc)}%`,
   ].filter(part => part !== '')
   const line: Row[] = !board.isShown || parts.length === 0 ? [] : [[{ text: parts.join('  '), isDim: true }]]
 
@@ -269,21 +282,127 @@ async function askClaude($: EngineInterface): Promise<[number, number][]> {
     .map(found => [Number(found[1]), Number((found[2] ?? '').replace(/[^\d]/g, ''))])
 }
 
-async function measureMemory($: EngineInterface): Promise<void> {
-  if (!board.isShown) return
-  const now = await $.clock.now()
-  if (now - pc.askedAt >= PC_EVERY_MS) {
-    pc.askedAt = now
-    await askPc($)
+// macOS. The figures are Activity Monitor's own: "Memory Used" for the Mac,
+// and the "Memory" column (the footprint) for a process. `ps` has only the
+// resident size, which counts the program file all Claudes share once for
+// each of them, and comes to about twice as much.
+const MAC_PC = '/usr/bin/vm_stat && /usr/sbin/sysctl -n hw.memsize'
+// The shell's parent is this Claude, or something this Claude started.
+const MAC_LIST = 'echo "from $PPID"; exec /bin/ps -xwwo pid=,ppid=,comm='
+
+/** The last figure in KB of each Claude process, by its id. */
+const footprints = new Map<number, number>()
+
+/** What a command wrote, or undefined where it failed in any way. */
+async function outputOf($: EngineInterface, argv: string[], timeoutMs: number): Promise<string | undefined> {
+  const ran = await $.process.run(argv, { timeoutMs }).catch(() => undefined)
+
+  return ran !== undefined && ran.exitCode === 0 && !ran.isStdoutTruncated ? ran.stdout : undefined
+}
+
+/** This Mac's memory in use, in percent: app memory, wired and compressed, as in Activity Monitor. */
+export function macPercentOf(text: string | undefined): number | undefined {
+  if (text === undefined) return undefined
+  const numberAt = (pattern: RegExp): number => Number(pattern.exec(text)?.[1] ?? NaN)
+  const pages = (name: string): number => numberAt(new RegExp(`^${name}:\\s+(\\d+)\\.?\\s*$`, 'm'))
+  const app = pages('Anonymous pages') - pages('Pages purgeable')
+  const used = (app + pages('Pages wired down') + pages('Pages occupied by compressor')) * numberAt(/page size of (\d+) bytes/)
+  const percent = (used / numberAt(/^(\d+)\s*$/m)) * 100
+
+  // A name that is missing makes it NaN, which is no figure either.
+  return app >= 0 && percent > 0 && percent <= 100 ? percent : undefined
+}
+
+/**
+ * True for a Claude Code process by the name `ps` gives: `claude`, a path to
+ * it (a version's own file too), or the title a background one gives itself
+ * (`claude bg-spare`). The desktop app is `Claude`, its helpers `Claude Helper`.
+ */
+const isClaude = (name: string): boolean => /^claude( |$)|\/claude(\.exe)?$|\/claude\/versions\/\d[^/]*$/.test(name)
+
+/** This person's Claude Code processes, and which of them is this one (0 where it is not found). */
+async function listMac($: EngineInterface): Promise<{ ids: number[]; mine: number } | undefined> {
+  const text = await outputOf($, ['/bin/sh', '-c', MAC_LIST], 5000)
+  const from = /^from (\d+)$/m.exec(text ?? '')
+  if (text === undefined || from === null) return undefined
+  const parents = new Map<number, number>()
+  const ids: number[] = []
+  for (const line of text.split('\n')) {
+    const found = /^\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$/.exec(line)
+    if (found === null) continue
+    parents.set(Number(found[1]), Number(found[2]))
+    if (isClaude(found[3] ?? '')) ids.push(Number(found[1]))
   }
+  let at = Number(from[1])
+  for (let step = 0; step < 6 && !ids.includes(at); step++) at = parents.get(at) ?? 0
+
+  return { ids, mine: ids.includes(at) ? at : 0 }
+}
+
+/** Asks the footprint of these processes; one that gives none has no figure afterwards. */
+async function askFootprints($: EngineInterface, ids: readonly number[]): Promise<void> {
+  if (ids.length === 0) return
+  for (const id of ids) footprints.delete(id)
+  const text = await outputOf($, ['/usr/bin/footprint', '--noCategories', '-f', 'bytes', ...ids.flatMap(id => ['-p', String(id)])], 8000)
+  let id = 0
+  for (const line of (text ?? '').split('\n')) {
+    // claude [4242]: 64-bit    Footprint: 150437888 B (4096 bytes per page)
+    //     phys_footprint: 152174592 B
+    const head = /^\S.* \[(\d+)\]: .*Footprint:/.exec(line)
+    if (head !== null) id = Number(head[1])
+    const size = /^\s+phys_footprint: (\d+) B\s*$/.exec(line)
+    if (size !== null && ids.includes(id)) footprints.set(id, Number(size[1]) / 1024)
+  }
+}
+
+/**
+ * The memory figures on macOS. Every fifteen seconds: which Claudes there are,
+ * and the footprint of this one and of any that is new. Once a minute: the
+ * Mac's own figure and the footprints of all.
+ */
+async function askMac($: EngineInterface, isFull: boolean): Promise<Memory> {
+  if (isFull) pc.percent = macPercentOf(await outputOf($, ['/bin/sh', '-c', MAC_PC], 5000))
+  const listed = await listMac($)
+  if (listed === undefined) return { pc: pc.percent }
+  const { ids, mine } = listed
+  for (const id of [...footprints.keys()]) if (!ids.includes(id)) footprints.delete(id)
+  await askFootprints($, isFull ? ids : ids.filter(id => id === mine || !footprints.has(id)))
+  // No figure for one: it ended meanwhile, or macOS gave none. A sum without one still there would be wrong.
+  const without = ids.filter(id => !footprints.has(id))
+  const still = without.length === 0 ? [] : (await listMac($))?.ids
+  const isWhole = still !== undefined && !without.some(id => still.includes(id))
+  const all = ids.reduce((sum, id) => sum + (footprints.get(id) ?? 0), 0)
+
+  return { pc: pc.percent, mineKb: footprints.get(mine), allKb: isWhole && all > 0 ? all : undefined }
+}
+
+/** The memory figures on Windows (elsewhere its commands fail, and there are none). */
+async function askWindows($: EngineInterface, isFull: boolean): Promise<Memory> {
+  if (isFull) await askPc($)
   const claudes = await askClaude($)
   const mine = claudes.find(one => one[0] === pc.minePid)?.[1] ?? 0
   const all = claudes.reduce((sum, one) => sum + one[1], 0)
-  const next: Memory = {
-    pc: pc.percent,
-    mineKb: mine > 0 ? mine : undefined,
-    allKb: all > 0 ? all : undefined,
+
+  return { pc: pc.percent, mineKb: mine > 0 ? mine : undefined, allKb: all > 0 ? all : undefined }
+}
+
+/** Measures once; a measuring asked for while one is under way is that one (every command has its time limit). */
+async function measureMemory($: EngineInterface): Promise<void> {
+  if (!board.isShown || board.isMeasuring) return
+  board.isMeasuring = true
+  try {
+    await measure($)
+  } finally {
+    board.isMeasuring = false
   }
+}
+
+async function measure($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+  const isFull = now - pc.askedAt >= PC_EVERY_MS
+  if (isFull) pc.askedAt = now
+  board.isMac = await $.session.info().then(info => info.platform === 'macos', () => false)
+  const next = await (board.isMac ? askMac($, isFull) : askWindows($, isFull))
   const was = board.memory
   board.memory = next
   // Drawn again only where a figure on screen reads differently.
@@ -419,7 +538,7 @@ export const register: Register = on => {
           setting: () => void $.command.run({ command: 'handoff', args: 'setup' }).catch(() => undefined),
         }
       : undefined
-    // CLEAN, just before MEMORY: it opens the cleaning window in a console of its own.
+    // CLEAN, just before MEMORY: it opens the cleaning window in a console of its own. Not on macOS.
     const pcUsed = board.memory.pc
     const clean: Keys['clean'] = {
       color: pcUsed === undefined || pcUsed < 50 ? CALM : tone(pcUsed),
@@ -444,7 +563,7 @@ export const register: Register = on => {
         })().catch(() => undefined)
       },
     }
-    const rows = rowsOf(e.props.bodyColumns, { handoff, clean })
+    const rows = rowsOf(e.props.bodyColumns, { handoff, clean: board.isMac ? undefined : clean })
     if (rows.length === 0) return rest
     const { Box, Button, Text } = $.ui.resolve(e)
     const textOf = (piece: Piece, key: string): JSX.Element => (

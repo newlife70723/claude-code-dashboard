@@ -1,15 +1,15 @@
 import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 
-// A small dashboard in the band above the prompt: one row of framed boxes,
-// two panels of figures (one a topic) and a CLEAN key just before MEMORY.
+// A small dashboard in the band above the prompt: one row of solid chips and
+// bars, three groups with a wider gap between them and no frames.
 //
-//   ╭─ TOKEN USAGE · Opus 5.5 ──────────────────╮ ╭─ CLEAN ─╮ ╭─ MEMORY ────────────────────────────╮
-//   │ ██ 44%       ██ 16%       ██ 91%   $94.38 │ │ ✧ OPEN  │ │ ██ 61%   518M          2.5G         │
-//   │ ██ context   ██ 5 hours   ██ 7 days cost  │ │         │ │ ██ PC    this Claude   all sessions │
-//   ╰───────────────────────────────────────────╯ ╰─────────╯ ╰─────────────────────────────────────╯
+//    ► HAND-OFF   ≡ SETTING     context 44%   5 hours 16%   7 days 91%   $94.38   Opus 5.5     Mac 61%   Claude 518M   all 2.5G
 //
-// A gauge is an upright bar two rows tall that fills from the bottom: green
-// under 50%, amber from 50%, red above 80%.
+// A figure with a limit (context, 5 hours, 7 days, the machine's memory) is a
+// bar: its name and percentage stand on it, and its fill grows from the left
+// over a dark ground. Green under 50% and amber from 50%, both muted; bright
+// red above 80%. The others are quiet chips without a fill. All of it is
+// grounds and text, no block glyphs: the same in every terminal and font.
 //
 // The token figures are Claude Code's own ($.session.usage, and the
 // session.measure event whenever one moves). The memory figures are asked of
@@ -21,47 +21,51 @@ import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 //
 // One of a series with the hand-off mod. Each works alone; where both are
 // installed they show as one: that mod leaves its own button out and this one
-// draws a HAND-OFF box first in the row, framed as the panels are, with two
-// keys: ► RUN (that mod's /handoff) over ≡ SETTING (/handoff setup).
-// (It is known to be there by its command being listed.)
+// draws two keys first in the row: ► HAND-OFF (that mod's /handoff) and
+// ≡ SETTING (/handoff setup). (It is known to be there by its command being
+// listed.)
 //
-//   ╭─ HAND-OFF ─╮ ╭─ TOKEN USAGE · … ─╮ ╭─ CLEAN ─╮ ╭─ MEMORY ─╮
-//   │ ► RUN      │ │ …                 │ │ ✧ OPEN  │ │ …        │
-//   │ ≡ SETTING  │ │ …                 │ │         │ │ …        │
-//   ╰────────────╯ ╰───────────────────╯ ╰─────────╯ ╰──────────╯
-//
-// A CLEAN box sits just before MEMORY the same way: ✧ OPEN opens a window
-// (scripts/clean.ps1) that lists what holds this PC's memory and frees what
-// the programs picked there hold but do not use. It frees nothing by itself.
-// Windows only: macOS has no call that trims another program's memory.
+// On Windows a third key, ✧ CLEAN, opens a window (scripts/clean.ps1) that
+// lists what holds this PC's memory and frees what the programs picked there
+// hold but do not use. It frees nothing by itself. Windows only: macOS has no
+// call that trims another program's memory.
 
 const GREEN = '#4ec98a'
 const AMBER = '#e0af4f'
 const RED = '#e5534b'
-const TRACK = '#4a5060'
+/** A bar's fill under the red level: green and amber half way to the dark ink, so the bright red stands out. */
+const FILLS: Record<string, string> = { [GREEN]: '#347458', [AMBER]: '#7e673b', [RED]: RED }
+/** A bar's ground where it is not filled, and the ground of a chip without a fill. */
+const TRACK = '#333a4a'
+const QUIET = '#262d3b'
+/** The dark ink on a key, a darker one on a bar's bright red, and the light ones: on a ground, on a muted fill, for a chip's name. */
+const INK = '#1b1f27'
+const RED_INK = '#12141a'
+const LIGHT = '#d6dae4'
+const WHITE = '#ffffff'
+const MUTED = '#a0a7b8'
+/** The red of a figure's text on the quiet ground, where RED itself is too dark to read well. */
+const RED_TEXT = '#ee7a72'
 const MEMORY_EVERY_MS = 15_000
-/** The HAND-OFF button: its color while the context is under half full, and its label's width in cells. */
+/** The HAND-OFF keys' color while the context is under half full. */
 const CALM = '#7aa2f7'
-/** The boxes' titles: a blue about as far from black as from white, so it reads on either ground. */
-const TITLE = '#4078e0'
-/** The button's own fill inside its frame, and its label's color under the pointer (on the tint). */
 /**
  * The keys' icons, one per key. Each must be ONE cell wide in the terminal:
- * plain symbols with no emoji form (an emoji is drawn two cells wide and
- * would push the frame's right edge out). Swap them here.
+ * plain symbols with no emoji form (an emoji is drawn two cells wide, and
+ * the row would be wider than it is counted). Swap them here.
  */
 const RUN_ICON = '\u25ba' // U+25BA, black right-pointing pointer
 const SETTING_ICON = '\u2261' // U+2261, three bars
 const CLEAN_ICON = '\u2727' // U+2727, white four-pointed star
-const RUN_LABEL = `${RUN_ICON} RUN`
-const SETTING_LABEL = `${SETTING_ICON} SETTING`
-const CLEAN_LABEL = `${CLEAN_ICON} OPEN`
+const RUN_LABEL = ` ${RUN_ICON} HAND-OFF `
+const SETTING_LABEL = ` ${SETTING_ICON} SETTING `
+const CLEAN_LABEL = ` ${CLEAN_ICON} CLEAN `
 
 /** A stretch of one row's text, with how it is drawn; with `press`, it is a key. */
-type Piece = { text: string; color?: string; back?: string; isBold?: boolean; isDim?: boolean; press?: () => void; name?: string; key?: string }
+type Piece = { text: string; color?: string; back?: string; isBold?: boolean; press?: () => void; name?: string; key?: string }
 type Row = Piece[]
-/** One figure of a panel: its top row (the value) and its bottom row (the name). */
-type Item = [Row, Row]
+/** A chip and the cells kept for it: a figure that grows a digit must not move the others. */
+type Chip = { row: Row; cells: number }
 type Memory = { pc?: number; mineKb?: number; allKb?: number }
 
 const board = {
@@ -85,96 +89,48 @@ const tone = (percent: number): string => (percent > 80 ? RED : percent >= 50 ? 
 const widthOf = (row: Row): number => row.reduce((sum, piece) => sum + [...piece.text].length, 0)
 
 /**
- * The upright bar: two cells wide, two rows tall, sixteen steps from the bottom.
- * Every cell has a ground of the bar's own: a font's block glyphs can be lower
- * than the cell (Menlo's end 2.5 px short of the top at 16), and what shows there must not
- * be the terminal's ground. So a full cell is ground alone, with no glyph. A
- * partly filled one is a glyph from the bottom (those reach the bottom edge, so it
- * joins the full cell under it) on the track; one from the top would leave a line.
+ * A bar `cells` wide: its name at the left and its percentage at the right, a
+ * cell in from each end, over a fill that grows from the left. What is used at
+ * all fills one cell at least, and only 100% (as it is written) fills them all.
+ * Each letter takes the ink that reads on its own cell.
  */
-export function bar(percent: number): [Piece, Piece] {
-  const filled = Math.round((Math.max(0, Math.min(100, percent)) / 100) * 16)
-  const color = tone(percent)
-  const row = (eighths: number): Piece => {
-    if (eighths <= 0) return { text: '  ', back: TRACK }
-    if (eighths >= 8) return { text: '  ', back: color }
-    const glyph = String.fromCharCode(0x2580 + eighths)
-
-    return { text: glyph + glyph, color, back: TRACK }
-  }
-
-  return [row(filled - 8), row(Math.min(8, filled))]
-}
-
-function gauge(name: string, value: number | undefined): Item | undefined {
-  if (value === undefined || !Number.isFinite(value)) return undefined
+export function bar(name: string, value: number, cells: number): Row {
   const percent = Math.max(0, Math.min(100, value))
-  const [top, bottom] = bar(percent)
+  const written = `${Math.round(percent)}%`
+  const filled = percent === 0 ? 0 : Math.round(percent) === 100 ? cells : Math.max(1, Math.min(cells - 1, Math.round((percent / 100) * cells)))
+  const text = [...` ${name}${written.padStart(Math.max(written.length, cells - 2 - [...name].length))} `]
+  const color = tone(percent)
+  const numberAt = text.length - 1 - written.length
+  const row: Row = []
+  text.forEach((letter, at) => {
+    const isFilled = at < filled
+    const look: Piece = {
+      text: letter,
+      color: !isFilled ? LIGHT : color === RED ? RED_INK : WHITE,
+      back: isFilled ? FILLS[color] : TRACK,
+      ...(at >= numberAt ? { isBold: true } : {}),
+    }
+    const last = row[row.length - 1]
+    if (last !== undefined && last.back === look.back && last.isBold === look.isBold) last.text += letter
+    else row.push(look)
+  })
 
-  return [
-    [top, { text: ` ${Math.round(percent)}%`, color: tone(percent), isBold: true }],
-    [bottom, { text: ` ${name}`, isDim: true }],
-  ]
+  return row
 }
 
-function figure(name: string, value: string, color: string): Item {
-  return [[{ text: value, color, isBold: true }], [{ text: name, isDim: true }]]
+/** A quiet chip without a fill: a figure (in its level's colour once it is high) after its name. `kept`: the least cells kept for the figure. */
+function figure(name: string, value: string, color: string, kept: number): Chip {
+  const ink = color === RED ? RED_TEXT : color === AMBER ? AMBER : LIGHT
+  const row: Row = [{ text: name === '' ? ' ' : ` ${name} `, color: MUTED, back: QUIET }, { text: `${value} `, color: ink, back: QUIET, isBold: true }]
+
+  return { row, cells: widthOf(row) + Math.max(0, kept - value.length) }
 }
 
 const sizeOf = (kb: number): string => (kb >= 1024 * 1024 ? `${(kb / 1024 / 1024).toFixed(1)}G` : `${Math.round(kb / 1024)}M`)
 const weightOf = (kb: number): string => (kb >= 2 * 1024 * 1024 ? RED : kb >= 1024 * 1024 ? AMBER : GREEN)
 
-/**
- * A panel: a frame with its topic in the top edge and two rows inside. Given
- * more room than it needs (`wide`, the cells inside the frame), its figures
- * are spread over it.
- */
-function panel(title: string, items: readonly (Item | undefined)[], wide = 0): Row[] | undefined {
-  const shown = items.filter((item): item is Item => item !== undefined)
-  if (shown.length === 0) return undefined
-  const top: Row = []
-  const bottom: Row = []
-  const needed = shown.reduce((sum, item) => sum + Math.max(widthOf(item[0]), widthOf(item[1])), 0)
-  const gap = shown.length < 2 ? 0 : Math.max(3, Math.floor((wide - needed) / (shown.length - 1)))
-  shown.forEach((item, at) => {
-    const width = Math.max(widthOf(item[0]), widthOf(item[1])) + (at === shown.length - 1 ? 0 : gap)
-    top.push(...item[0], { text: ' '.repeat(width - widthOf(item[0])) })
-    bottom.push(...item[1], { text: ' '.repeat(width - widthOf(item[1])) })
-  })
-  return frame(title, top, bottom, wide)
-}
-
-/** The frame every box of the band shares: its topic in the top edge, two rows inside; four rows in all. */
-function frame(title: string, top: Row, bottom: Row, wide = 0): Row[] {
-  const inner = Math.max(widthOf(top), widthOf(bottom), [...title].length + 2, wide)
-  const edge = (text: string): Piece => ({ text, isDim: true })
-  // A row ending in a key: the key takes the row's free room, so all of the line is pressable.
-  const fill = (row: Row): Row => {
-    const room = inner - widthOf(row)
-    const last = row[row.length - 1]
-    if (room <= 0) return row
-    if (last?.press !== undefined) return [...row.slice(0, -1), { ...last, text: last.text + ' '.repeat(room) }]
-
-    return [...row, { text: ' '.repeat(room) }]
-  }
-
-  return [
-    [edge('╭─ '), { text: title, color: TITLE, isBold: true }, edge(` ${'─'.repeat(Math.max(0, inner - [...title].length - 1))}╮`)],
-    [edge('│ '), ...fill(top), edge(' │')],
-    [edge('│ '), ...fill(bottom), edge(' │')],
-    [edge(`╰${'─'.repeat(inner + 2)}╯`)],
-  ]
-}
-
-/** A key on a box's row. */
-const keyPiece = (key: string, name: string, label: string, color: string, press: () => void): Piece => ({
-  text: label,
-  color,
-  isBold: true,
-  press,
-  name,
-  key,
-})
+/** A key: a solid chip of its color, the whole of it pressable. */
+const keyOf = (key: string, name: string, label: string, color: string, press: () => void): Piece => ({ text: label, color: INK, back: color, isBold: true, press, name, key })
 
 /** The keys the band may hold; each is drawn only where it is given. */
 export type Keys = {
@@ -184,62 +140,97 @@ export type Keys = {
 
 const limitOf = (kind: string): number | undefined => board.limits.find(one => one.kind === kind)?.percentUsed
 
-/**
- * The dashboard's rows for a band this many columns wide: one row of framed
- * boxes, HAND-OFF · TOKEN USAGE · CLEAN · MEMORY, each four rows tall. Where
- * they do not all fit, CLEAN and MEMORY go first, then TOKEN USAGE (its
- * figures then show as one plain line); HAND-OFF stays.
- */
-export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
-  const usageOf = (wide = 0): Row[] | undefined =>
-    panel(board.model === '' ? 'TOKEN USAGE' : `TOKEN USAGE · ${board.model}`, [
-    gauge('context', board.context),
-    gauge('5 hours', limitOf('five_hour')),
-    gauge('7 days', limitOf('seven_day')),
-    board.usd === undefined ? undefined : figure('cost', `$${board.usd.toFixed(2)}`, board.usd >= 5 ? RED : board.usd >= 1 ? AMBER : GREEN),
-  ], wide)
-  const { pc, mineKb, allKb } = board.memory
-  const memoryOf = (wide = 0): Row[] | undefined =>
-    panel('MEMORY', [
-    gauge(board.isMac ? 'Mac' : 'PC', pc),
-    mineKb === undefined ? undefined : figure('this Claude', sizeOf(mineKb), weightOf(mineKb)),
-    allKb === undefined ? undefined : figure('all sessions', sizeOf(allKb), weightOf(allKb)),
-  ], wide)
-  const usage = board.isShown ? usageOf() : undefined
-  const memory = board.isShown ? memoryOf() : undefined
-  const handoff =
-    keys.handoff === undefined
-      ? undefined
-      : frame(
-          'HAND-OFF',
-          [keyPiece('hand-off', 'Hand-off', RUN_LABEL, keys.handoff.color, keys.handoff.run)],
-          [keyPiece('hand-off-setup', 'Hand-off settings', SETTING_LABEL, keys.handoff.color, keys.handoff.setting)],
-        )
-  // CLEAN goes with MEMORY: shown only where that panel is (and never on macOS, where no key is given).
-  const clean =
-    keys.clean === undefined || memory === undefined
-      ? undefined
-      : frame('CLEAN', [keyPiece('clean', 'Clean', CLEAN_LABEL, keys.clean.color, keys.clean.press)], [])
-  const room = columns === undefined ? Infinity : columns
-  const widthOfBoxes = (boxes: Row[][]): number => boxes.reduce((sum, one) => sum + widthOf(one[0] ?? []) + 1, -1)
-  const present = (boxes: (Row[] | undefined)[]): Row[][] => boxes.filter((one): one is Row[] => one !== undefined)
-  const side = (boxes: Row[][]): Row[] =>
-    [0, 1, 2, 3].map(row => boxes.flatMap((one, at) => [...(at === 0 ? [] : [{ text: ' ' }]), ...(one[row] ?? [])]))
-  const all = present([handoff, usage, clean, memory])
-  if (all.length === 0) return []
-  if (widthOfBoxes(all) <= room) return side(all)
-  const some = present([handoff, usage])
-  if (usage !== undefined && widthOfBoxes(some) <= room) return side(some)
-  // Too narrow for the figures' boxes: HAND-OFF alone, and the figures as one plain line.
-  const parts = [
-    board.context === undefined ? '' : `context ${Math.round(board.context)}%`,
-    limitOf('five_hour') === undefined ? '' : `5h ${Math.round(limitOf('five_hour') ?? 0)}%`,
-    limitOf('seven_day') === undefined ? '' : `7d ${Math.round(limitOf('seven_day') ?? 0)}%`,
-    pc === undefined ? '' : `${board.isMac ? 'Mac' : 'PC'} ${Math.round(pc)}%`,
-  ].filter(part => part !== '')
-  const line: Row[] = !board.isShown || parts.length === 0 ? [] : [[{ text: parts.join('  '), isDim: true }]]
+/** The cells between two chips of a group, and between two groups. */
+const GAP = 1
+const GROUP_GAP = 3
+/** A bar's narrowest and widest, with its full name and with its short one ("context 100%" and "ctx 100%", a cell each side). */
+const FULL_BAR = [14, 22] as const
+const SHORT_BAR = [10, 13] as const
 
-  return [...(handoff === undefined ? [] : handoff), ...line]
+/**
+ * What the band shows, from the fullest: the first that fits is drawn. The
+ * names get short before anything goes; then memory goes (and CLEAN with it),
+ * then the keys get a row of their own, and the usage bars stay to the last.
+ * The model's name is there only where it has room.
+ */
+type Form = { isShort?: boolean; memory?: 'full' | 'short'; hasModel?: boolean; hasCost: boolean; isSplit?: boolean }
+const FORMS: readonly Form[] = [
+  { memory: 'full', hasModel: true, hasCost: true },
+  { memory: 'short', hasModel: true, hasCost: true },
+  { memory: 'short', hasCost: true },
+  { isShort: true, memory: 'short', hasCost: true },
+  { hasModel: true, hasCost: true },
+  { hasCost: true },
+  { isShort: true, hasCost: true },
+  { hasModel: true, hasCost: true, isSplit: true },
+  { hasCost: true, isSplit: true },
+  { isShort: true, hasCost: true, isSplit: true },
+  { isShort: true, hasCost: false, isSplit: true },
+]
+
+/** The dashboard's rows for a band this many columns wide: one, or two where it is narrow. */
+export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
+  const room = columns ?? Infinity
+  const { pc, mineKb, allKb } = board.memory
+  const { usd } = board
+  const given = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value)
+  const usageBars = ([['context', 'ctx', board.context], ['5 hours', '5h', limitOf('five_hour')], ['7 days', '7d', limitOf('seven_day')]] as const).filter(one => given(one[2]))
+  const hasMemory = board.isShown && [pc, mineKb, allKb].some(given)
+
+  /** The band's groups in this form, its bars `cells` wide; a group with nothing in it is left out. */
+  const groupsOf = (form: Form, cells: number): Chip[][] => {
+    const barOf = (name: string, value: number): Chip => ({ row: bar(name, value, cells), cells })
+    const usage: Chip[] = usageBars.map(([name, short, value]) => barOf(form.isShort === true ? short : name, value ?? 0))
+    if (form.hasCost && given(usd)) usage.push(figure('', `$${usd.toFixed(2)}`, usd >= 5 ? RED : usd >= 1 ? AMBER : GREEN, 6))
+    if (form.hasModel === true && board.model !== '' && usage.length > 0) {
+      const row: Row = [{ text: ` ${board.model} `, color: MUTED, back: QUIET }]
+      usage.push({ row, cells: widthOf(row) })
+    }
+    const memory: Chip[] = []
+    if (form.memory !== undefined) {
+      const isFull = form.memory === 'full'
+      if (given(pc)) memory.push(barOf(board.isMac ? 'Mac' : 'PC', pc))
+      if (given(mineKb)) memory.push(figure(isFull ? 'this Claude' : 'Claude', sizeOf(mineKb), weightOf(mineKb), 5))
+      if (given(allKb)) memory.push(figure(isFull ? 'all sessions' : 'all', sizeOf(allKb), weightOf(allKb), 5))
+    }
+    const press: Piece[] = []
+    if (keys.handoff !== undefined) {
+      press.push(keyOf('hand-off', 'Hand-off', RUN_LABEL, keys.handoff.color, keys.handoff.run))
+      press.push(keyOf('hand-off-setup', 'Hand-off settings', SETTING_LABEL, keys.handoff.color, keys.handoff.setting))
+    }
+    // CLEAN goes with the memory figures: shown only where they are (and never on macOS, where no key is given).
+    if (keys.clean !== undefined && hasMemory && form.memory !== undefined) press.push(keyOf('clean', 'Clean', CLEAN_LABEL, keys.clean.color, keys.clean.press))
+
+    return [press.map(piece => ({ row: [piece], cells: widthOf([piece]) })), board.isShown ? usage : [], hasMemory ? memory : []]
+  }
+  const joined = (parts: Row[], gap: number): Row => parts.flatMap((one, at) => (at === 0 ? one : [{ text: ' '.repeat(gap) }, ...one]))
+  const lineOf = (groups: Chip[][]): Row => joined(groups.filter(one => one.length > 0).map(one => joined(one.map(chip => chip.row), GAP)), GROUP_GAP)
+  const cellsOf = (groups: Chip[][]): number => {
+    const shown = groups.filter(one => one.length > 0)
+
+    return shown.reduce((sum, one) => sum + one.reduce((all, chip) => all + chip.cells + GAP, -GAP) + GROUP_GAP, -GROUP_GAP)
+  }
+  const isFitting = (groups: Chip[][], isSplit: boolean): boolean => (isSplit ? groups.slice(1).every(one => cellsOf([one]) <= room) : cellsOf(groups) <= room)
+  const drawn = (groups: Chip[][], isSplit: boolean): Row[] => {
+    const [press = [], ...others] = groups
+    if (!isSplit) return [lineOf(groups)].filter(row => row.length > 0)
+    const keyRows = cellsOf([press]) <= room ? [lineOf([press])] : press.map(one => one.row)
+
+    return [...keyRows, lineOf(others)].filter(row => row.length > 0)
+  }
+
+  for (const form of FORMS) {
+    const [least, most] = form.isShort === true ? SHORT_BAR : FULL_BAR
+    const isSplit = form.isSplit === true
+    for (let cells = most; cells >= least; cells--) {
+      const groups = groupsOf(form, cells)
+      if (isFitting(groups, isSplit)) return drawn(groups, isSplit)
+    }
+  }
+  // Narrower than the three bars: as many as there is room for, the context first.
+  const [press = [], usage = []] = groupsOf({ isShort: true, hasCost: false }, SHORT_BAR[0])
+
+  return drawn([press, usage.slice(0, Math.max(1, Math.floor((room + GAP) / (SHORT_BAR[0] + GAP))))], true)
 }
 
 // The slow question, once a minute (PowerShell takes a second or two to
@@ -519,10 +510,10 @@ export const register: Register = on => {
     const rest = await next(e)
     if (e.surface !== 'terminal' || e.props.hasSurvey) return rest
     run($)
-    // The keys. HAND-OFF only with the hand-off mod, whose /handoff its RUN
-    // presses (a second press within ten seconds is the same press) and whose
-    // setup its SETTING opens; drawn even while the dashboard is hidden, since
-    // that mod then leaves its own button out. Colored by the context's gauge.
+    // The keys. HAND-OFF only with the hand-off mod, whose /handoff it runs
+    // (a second press within ten seconds is the same press), and SETTING, which
+    // opens that mod's setup; drawn even while the dashboard is hidden, since
+    // that mod then leaves its own button out. Colored by the context's level.
     const full = board.context
     const handoff: Keys['handoff'] = board.hasHandoff
       ? {
@@ -538,7 +529,7 @@ export const register: Register = on => {
           setting: () => void $.command.run({ command: 'handoff', args: 'setup' }).catch(() => undefined),
         }
       : undefined
-    // CLEAN, just before MEMORY: it opens the cleaning window in a console of its own. Not on macOS.
+    // CLEAN, shown with the memory figures: it opens the cleaning window in a console of its own. Not on macOS.
     const pcUsed = board.memory.pc
     const clean: Keys['clean'] = {
       color: pcUsed === undefined || pcUsed < 50 ? CALM : tone(pcUsed),
@@ -567,7 +558,7 @@ export const register: Register = on => {
     if (rows.length === 0) return rest
     const { Box, Button, Text } = $.ui.resolve(e)
     const textOf = (piece: Piece, key: string): JSX.Element => (
-      <Text key={key} color={piece.color} backgroundColor={piece.back} dimColor={piece.isDim} weight={piece.isBold === true ? 'bold' : undefined}>
+      <Text key={key} color={piece.color} backgroundColor={piece.back} weight={piece.isBold === true ? 'bold' : undefined}>
         {piece.text}
       </Text>
     )

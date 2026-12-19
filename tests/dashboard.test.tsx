@@ -3,7 +3,7 @@ import { bar, macPercentOf } from '../hooks/register'
 
 const BAND = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 20, bodyColumns: 155, scroll: { offset: 0, bodyRows: 20 }, view: {} }
 
-test('the band shows both panels with the figures Claude Code and Windows gave', async ($, on) => {
+test('the band shows usage and memory with the figures Claude Code and Windows gave', async ($, on) => {
   on('command.register', () => ({ value: { command: 'dashboard' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.usage', () => ({
@@ -46,17 +46,16 @@ test('the band shows both panels with the figures Claude Code and Windows gave',
     viewport: { columns: 160, rows: 40 },
     props: BAND,
   })
-  const all = (await band.findAll({ type: 'Text' })).map(one => one.text).join('\n')
-  expect(all).toContain('TOKEN USAGE \u00b7 Fable 5.2')
+  const all = (await linesOf(band)).join('\n')
+  expect(all).toContain('Fable 5.2')
   expect(all).toContain('44%')
   expect(all).toContain('5 hours')
   expect(all).toContain('91%')
   expect(all).toContain('$3.50')
-  expect(all).toContain('MEMORY')
   expect(all).toContain('75%')
   expect(all).toContain('512M')
   expect(all).toContain('2.0G')
-  // The CLEAN box goes with the MEMORY panel; HAND-OFF only with the hand-off mod.
+  // The CLEAN key goes with the memory figures; HAND-OFF only with the hand-off mod.
   expect(all).toContain('CLEAN')
   expect(all).not.toContain('HAND-OFF')
   await band.unmount()
@@ -70,11 +69,11 @@ test('the band shows both panels with the figures Claude Code and Windows gave',
     viewport: { columns: 160, rows: 40 },
     props: BAND,
   })
-  expect(await hidden.find({ type: 'Text', text: /TOKEN USAGE/ })).toBeUndefined()
+  expect(await hidden.find({ type: 'Text', text: /5 hours/ })).toBeUndefined()
   await hidden.unmount()
 })
 
-test('with the hand-off mod installed too, its button is drawn with the panels', async ($, on) => {
+test('with the hand-off mod installed too, its keys are drawn with the figures', async ($, on) => {
   on('command.register', (_, e) => ({ value: { command: e.name } }))
   on('command.list', () => ({ value: [{ name: 'handoff', description: 'Compact by hand-off', source: 'plugin' as const }] }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -88,18 +87,16 @@ test('with the hand-off mod installed too, its button is drawn with the panels',
   await $.session.start({ cwd: 'C:\\Work', surface: 'terminal', isInteractive: true })
   for (let turn = 0; turn < 50; turn++) await Promise.resolve()
   const band = await $.ui.mount({ plugin: 'dashboard', surface: 'terminal', component: 'AbovePrompt', viewport: { columns: 160, rows: 40 }, props: BAND })
-  expect(await band.find({ type: 'Text', text: /TOKEN USAGE/ })).toBeDefined()
+  expect((await linesOf(band))[0]).toContain('context')
   expect(await band.find({ type: 'Button' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: /HAND-OFF/ })).toBeDefined()
   await band.unmount()
 
-  // Hidden, the HAND-OFF box stays alone (the hand-off mod left its own button out).
+  // Hidden, the HAND-OFF keys stay alone (the hand-off mod left its own button out).
   await $.command.run({ command: 'dashboard', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: true, columns: 160 } })
   const hidden = await $.ui.mount({ plugin: 'dashboard', surface: 'terminal', component: 'AbovePrompt', viewport: { columns: 160, rows: 40 }, props: BAND })
   const lines = await linesOf(hidden)
-  expect(lines.length).toBe(4)
-  expect(lines[0]).toContain('HAND-OFF')
-  expect(lines[0]).not.toContain('TOKEN USAGE')
+  expect(lines).toEqual([' \u25ba HAND-OFF   \u2261 SETTING '])
   expect(await hidden.find({ type: 'Button' })).toBeDefined()
   await hidden.unmount()
 })
@@ -110,7 +107,7 @@ async function linesOf(band: { findAll: (query: { type: 'Box' }) => Promise<{ ke
   return boxes.filter(one => one.key?.startsWith('dashboard-')).map(one => one.text ?? '')
 }
 
-test('one row of framed boxes: HAND-OFF (RUN over SETTING) first, CLEAN just before MEMORY; keys keep their work; narrow, CLEAN and MEMORY go first', async ($, on) => {
+test('one row, no frames: HAND-OFF, SETTING and CLEAN, then usage, then memory; keys keep their work; narrow, CLEAN and memory go first, then two rows, the usage bars to the last', async ($, on) => {
   const commands: string[] = []
   const processes: string[] = []
   on('command.register', (_, e) => ({ value: { command: e.name } }))
@@ -146,21 +143,16 @@ test('one row of framed boxes: HAND-OFF (RUN over SETTING) first, CLEAN just bef
 
   const band = await mount(155)
   const lines = await linesOf(band)
-  expect(lines.length).toBe(4)
-  // Every box is four rows tall, so every line is as wide as the first.
-  expect(lines.map(line => [...line].length)).toEqual(Array(4).fill([...(lines[0] ?? '')].length))
+  expect(lines.length).toBe(1)
   const top = lines[0] ?? ''
-  expect(top.startsWith('\u256d\u2500 HAND-OFF ')).toBe(true)
-  const order = ['HAND-OFF', 'TOKEN USAGE', 'CLEAN', 'MEMORY'].map(word => top.indexOf(`\u256d\u2500 ${word}`))
+  expect(top.startsWith(' \u25ba HAND-OFF   \u2261 SETTING   \u2727 CLEAN    ')).toBe(true)
+  const order = ['HAND-OFF', 'SETTING', 'CLEAN', 'context', '5 hours', 'Fable 5.2', 'PC', 'Claude', 'all'].map(word => top.indexOf(word))
   expect(order.every((at, nth) => at >= 0 && (nth === 0 || at > (order[nth - 1] ?? 0)))).toBe(true)
-  expect(lines[1]).toContain('\u25ba RUN')
-  expect(lines[2]).toContain('\u2261 SETTING')
-  expect(lines[1]).toContain('\u2727 OPEN')
-  // RUN and SETTING sit under each other, at the same column.
-  expect((lines[1] ?? '').indexOf('\u25ba RUN')).toBe((lines[2] ?? '').indexOf('\u2261 SETTING'))
-  // The old tabs are gone: nothing above the boxes.
-  expect(await band.find({ type: 'Text', text: ' HAND-OFF  ' })).toBeUndefined()
-  expect(await band.find({ type: 'Text', text: '  CLEAN  ' })).toBeUndefined()
+  // No frame, no block glyph; each key one chip, its own ground under all of its label, dark ink on it.
+  expect(/[\u2500-\u259f]/.test(top)).toBe(false)
+  for (const label of [' \u25ba HAND-OFF ', ' \u2261 SETTING ']) {
+    expect((await band.find({ type: 'Text', text: label }))?.props).toMatchObject({ backgroundColor: '#7aa2f7', color: '#1b1f27', weight: 'bold' })
+  }
 
   await band.press({ key: 'hand-off' })
   await band.press({ key: 'hand-off-setup' })
@@ -170,27 +162,23 @@ test('one row of framed boxes: HAND-OFF (RUN over SETTING) first, CLEAN just bef
   expect(processes.some(one => one.includes('Start-Process') && one.includes('clean.ps1'))).toBe(true)
   await band.unmount()
 
-  // Too narrow for all four: HAND-OFF and TOKEN USAGE stay, CLEAN and MEMORY go.
-  const wide = [...top].length
-  const narrower = await mount(wide - 10)
-  const two = await linesOf(narrower)
-  expect(two.length).toBe(4)
-  expect(two[0]).toContain('HAND-OFF')
-  expect(two[0]).toContain('TOKEN USAGE')
-  expect(two[0]).not.toContain('MEMORY')
-  expect(two[0]).not.toContain('CLEAN')
-  expect(Math.max(...two.map(line => [...line].length))).toBeLessThanOrEqual(wide - 10)
-  await narrower.unmount()
+  const at = async (columns: number): Promise<string[]> => {
+    const one = await mount(columns)
+    const drawn = await linesOf(one)
+    await one.unmount()
+    expect(Math.max(...drawn.map(line => [...line].length))).toBeLessThanOrEqual(columns)
 
-  // Narrower still: HAND-OFF alone, and the figures as one plain line under it.
-  const narrow = await mount(40)
-  const one = await linesOf(narrow)
-  expect(one.length).toBe(5)
-  expect(one[0]).toContain('HAND-OFF')
-  expect(one[0]).not.toContain('TOKEN USAGE')
-  expect(one[4]).toContain('context 44%')
-  expect(Math.max(...one.map(line => [...line].length))).toBeLessThanOrEqual(40)
-  await narrow.unmount()
+    return drawn
+  }
+  // Without room for all: memory and CLEAN go, the rest stays on one row.
+  const two = await at(80)
+  expect(two.length).toBe(1)
+  for (const word of ['HAND-OFF', 'SETTING', 'context', '5 hours']) expect(two[0]).toContain(word)
+  for (const word of ['CLEAN', 'PC', 'Claude']) expect(two[0]).not.toContain(word)
+
+  // Narrower still: the keys on a row of their own, the bars under them.
+  expect(await at(40)).toEqual([' \u25ba HAND-OFF   \u2261 SETTING ', expect.stringMatching(/^ context +44%   5 hours +16% $/)])
+  await at(24)
 })
 
 test('alone, the dashboard draws no button', async ($, on) => {
@@ -207,7 +195,7 @@ test('alone, the dashboard draws no button', async ($, on) => {
   await $.session.start({ cwd: 'C:\\Work', surface: 'terminal', isInteractive: true })
   for (let turn = 0; turn < 50; turn++) await Promise.resolve()
   const band = await $.ui.mount({ plugin: 'dashboard', surface: 'terminal', component: 'AbovePrompt', viewport: { columns: 160, rows: 40 }, props: BAND })
-  expect(await band.find({ type: 'Text', text: /TOKEN USAGE/ })).toBeDefined()
+  expect((await linesOf(band))[0]).toContain('context')
   expect(await band.find({ type: 'Button' })).toBeUndefined()
   await band.unmount()
 })
@@ -265,16 +253,16 @@ function footprintOf(argv: readonly string[], sizes: Record<number, number>): Ra
   }
 }
 
-/** A session whose commands are answered by `answer`; `tick` is the next measuring, `seconds` later. */
-async function world($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], platform: string, answer: (argv: readonly string[]) => Ran | undefined, percent = 44) {
+/** A session whose commands are answered by `answer` (with `more` limits, also the hand-off mod's); `tick` is the next measuring, `seconds` later. */
+async function world($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], platform: string, answer: (argv: readonly string[]) => Ran | undefined, percent = 44, more: { kind: string; percentUsed: number }[] = []) {
   const asked: string[][] = []
   let now = 1_000_000_000
   let measure: () => void = () => undefined
   on('command.register', (_, e) => ({ value: { command: e.name } }))
-  on('command.list', () => ({ value: [] }))
+  on('command.list', () => ({ value: more.length === 0 ? [] : [{ name: 'handoff', description: 'Compact by hand-off', source: 'plugin' as const }] }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.info', () => ({ value: { transcriptPath: '', platform } }) as never)
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, tokens: 88_000, percent }, rateLimits: [{ kind: 'five_hour', percentUsed: 16 }], cost: { usd: 0.5 } } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, tokens: 88_000, percent }, rateLimits: [{ kind: 'five_hour', percentUsed: 16 }, ...more], cost: { usd: 0.5 } } }) as never)
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('ui.invalidate', () => ({ value: undefined }))
   on('clock.after', () => ({ value: undefined }))
@@ -319,20 +307,16 @@ const windows = (argv: readonly string[]): Ran => ({
   stdout: argv[0] === 'tasklist' ? '"claude.exe","4242","Console","1","147,456 K"\r\n"claude.exe","77","Console","1","376,832 K"\r\n' : '10000 4004 4242\r\n',
 })
 
-test('macOS: the MEMORY panel shows the Mac, this Claude and all Claudes, by their footprint; no CLEAN', async ($, on) => {
+test('macOS: the memory figures are the Mac, this Claude and all Claudes, by their footprint; no CLEAN', async ($, on) => {
   const here = await world($, on, 'macos', mac())
   const band = await here.mount()
   const lines = await linesOf(band)
-  expect(lines.length).toBe(4)
-  expect(new Set(lines.map(line => [...line].length)).size).toBe(1)
-  expect(lines[0]).toContain('MEMORY')
-  expect(lines.join('\n')).not.toContain('CLEAN')
-  expect(lines.join('\n')).not.toContain('OPEN')
-  expect(lines[1]).toContain('60%')
-  expect(lines[2]).toContain('Mac')
-  expect(lines[1]).toContain('144M')
+  expect(lines.length).toBe(1)
+  expect(lines[0]).not.toContain('CLEAN')
+  expect(lines[0]).toMatch(/ Mac +60% /)
+  expect(lines[0]).toContain('this Claude 144M')
   // 26 + 16 + 118 + 144 + 100 + 108: not the desktop app, its helpers, or another program.
-  expect(lines[1]).toContain('512M')
+  expect(lines[0]).toContain('all sessions 512M')
   expect(await band.find({ type: 'Button' })).toBeUndefined()
   // Only what macOS ships, by its full path; nothing of Windows.
   expect(here.asked.every(argv => ['/bin/sh', '/usr/bin/footprint'].includes(argv[0] ?? ''))).toBe(true)
@@ -340,7 +324,7 @@ test('macOS: the MEMORY panel shows the Mac, this Claude and all Claudes, by the
 
   const narrow = await here.mount(30)
   const one = await linesOf(narrow)
-  expect(one).toEqual(['context 44%  5h 16%  Mac 60%'])
+  expect(one).toEqual([' ctx  44%   5h   16%   $0.50 '])
   await narrow.unmount()
 })
 
@@ -351,7 +335,7 @@ test('macOS: the quick question asks this Claude and new ones only; the rest onc
   const ids = () => here.asked.filter(argv => argv[0] === '/usr/bin/footprint').map(argv => argv.filter((_, at) => argv[at - 1] === '-p').map(Number))
   const figures = async () => {
     const band = await here.mount()
-    const line = (await linesOf(band))[1] ?? ''
+    const line = (await linesOf(band))[0] ?? ''
     await band.unmount()
     return line
   }
@@ -380,15 +364,15 @@ test('macOS: one that gives no figure leaves the sum out, unless it has ended', 
   const here = await world($, on, 'macos', mac({ sizes, ps: () => ({ exitCode: 0, stdout: calls++ % 2 === 0 ? PS : after }) }))
   const band = await here.mount()
   const lines = await linesOf(band)
-  expect(lines[1]).toContain('144M')
-  expect(lines[2]).not.toContain('all sessions')
+  expect(lines[0]).toContain('144M')
+  expect(lines[0]).not.toContain('all')
   await band.unmount()
 
   // The second look no longer lists it: the sum is whole without it.
   after = PS.replace(/^ {2}601.*\n/m, '')
   await here.tick(60)
   const then = await here.mount()
-  expect((await linesOf(then))[1]).toContain('412M')
+  expect((await linesOf(then))[0]).toContain('412M')
   await then.unmount()
 })
 
@@ -399,12 +383,12 @@ for (const [name, answer] of [
   ['they write nothing', () => ({ exitCode: 0, stdout: '' })],
 ] as [string, () => Ran | undefined][]) {
   for (const platform of ['macos', 'windows']) {
-    test(`${platform}: ${name}: no MEMORY panel, and the rest is drawn`, async ($, on) => {
+    test(`${platform}: ${name}: no memory figures, and the rest is drawn`, async ($, on) => {
       const here = await world($, on, platform, answer)
       const band = await here.mount()
       const all = (await linesOf(band)).join('\n')
-      expect(all).toContain('TOKEN USAGE')
-      expect(all).not.toContain('MEMORY')
+      expect(all).toContain('context')
+      expect(all).not.toMatch(/Mac|PC|Claude|all/)
       expect(all).not.toContain('CLEAN')
       await band.unmount()
     })
@@ -418,7 +402,7 @@ test('macOS: a question that fails later takes its figure away, never leaves an 
   isBroken = true
   await here.tick(60)
   const band = await here.mount()
-  expect((await linesOf(band)).join('\n')).not.toContain('MEMORY')
+  expect((await linesOf(band)).join('\n')).not.toMatch(/Mac|Claude|all/)
   await band.unmount()
 })
 
@@ -435,49 +419,110 @@ test("the Mac's figure is app memory, wired and compressed; anything missing or 
   expect(macPercentOf(undefined)).toBeUndefined()
 })
 
-const TRACK = '#4a5060'
-test('a gauge at every level: the same fill as ever, and no cell shows the terminal\'s own ground', () => {
-  for (let percent = 0; percent <= 100; percent++) {
-    const color = percent > 80 ? '#e5534b' : percent >= 50 ? '#e0af4f' : '#4ec98a'
-    const filled = Math.round((percent / 100) * 16)
-    const rows = bar(percent)
-    rows.forEach((cell, at) => {
-      const eighths = Math.max(0, Math.min(8, at === 0 ? filled - 8 : filled))
-      expect([...cell.text].length).toBe(2)
-      expect(cell.back).toBe(eighths === 8 ? color : TRACK)
-      expect(cell.text).toBe(eighths === 0 || eighths === 8 ? '  ' : String.fromCharCode(0x2580 + eighths).repeat(2))
-      if (eighths > 0 && eighths < 8) expect(cell.color).toBe(color)
-    })
+const TRACK = '#333a4a'
+type Drawn = { text: string; color?: string; back?: string }
+const textOf = (row: readonly Drawn[]): string => row.map(one => one.text).join('')
+const filledOf = (row: readonly Drawn[]): number => [...textOf(row.filter(one => one.back !== TRACK))].length
+/** WCAG contrast of two colours. */
+const contrastOf = (a: string, b: string): number => {
+  const light = (hex: string): number => {
+    const [red = 0, green = 0, blue = 0] = [1, 3, 5].map(at => Number.parseInt(hex.slice(at, at + 2), 16) / 255).map(one => (one <= 0.03928 ? one / 12.92 : ((one + 0.055) / 1.055) ** 2.4))
+
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
   }
-  // The turning points: upper row, lower row.
-  const at = (percent: number) => bar(percent).map(cell => `${cell.text}${cell.back === TRACK ? '' : cell.back}`)
-  expect(at(0)).toEqual(['  ', '  '])
-  expect(at(49)).toEqual(['  ', '  #4ec98a'])
-  expect(at(50)).toEqual(['  ', '  #e0af4f'])
-  expect(at(51)).toEqual(['  ', '  #e0af4f'])
-  expect(at(71)).toEqual(['\u2583\u2583', '  #e0af4f'])
-  expect(at(96)).toEqual(['\u2587\u2587', '  #e5534b'])
-  expect(at(99)).toEqual(['  #e5534b', '  #e5534b'])
-  expect(at(100)).toEqual(['  #e5534b', '  #e5534b'])
+  const [low = 0, high = 0] = [light(a), light(b)].sort((x, y) => x - y)
+
+  return (high + 0.05) / (low + 0.05)
+}
+
+test('a bar at every level and width: its colour, its fill, its name and number whole, and ink that reads on every cell', () => {
+  for (const cells of [10, 13, 14, 18, 22]) {
+    let before = 0
+    for (let tenth = 0; tenth <= 1000; tenth++) {
+      const percent = tenth / 10
+      const row = bar(cells < 14 ? 'ctx' : 'context', percent, cells)
+      const text = textOf(row)
+      expect([...text].length).toBe(cells)
+      expect(text).toMatch(cells < 14 ? /^ ctx +\d+% $/ : /^ context +\d+% $/)
+      expect(text).toContain(` ${Math.round(percent)}% `)
+      const fill = percent > 80 ? '#e5534b' : percent >= 50 ? '#7e673b' : '#347458'
+      // The fill is one stretch from the left, then the dark ground.
+      const grounds = row.map(one => one.back).filter((one, at, all) => one !== all[at - 1])
+      const filled = filledOf(row)
+      expect(grounds).toEqual(filled === 0 ? [TRACK] : filled === cells ? [fill] : [fill, TRACK])
+      expect(filled === 0).toBe(percent === 0)
+      expect(filled === cells).toBe(Math.round(percent) === 100)
+      expect(filled).toBeGreaterThanOrEqual(before)
+      before = filled
+      for (const one of row) expect(contrastOf(one.color ?? '', one.back ?? '')).toBeGreaterThanOrEqual(4.5)
+    }
+  }
+  const at = (percent: number) => filledOf(bar('context', percent, 20))
+  expect([0, 0.4, 1, 5, 34, 49, 50, 80, 81, 99, 100].map(at)).toEqual([0, 1, 1, 1, 7, 10, 10, 16, 16, 19, 20])
+  // Out of range is drawn as the nearest end.
+  expect(textOf(bar('context', 140, 20))).toContain('100%')
+  expect(at(-5)).toBe(0)
 })
 
 for (const platform of ['macos', 'windows']) {
-  for (const percent of [0, 34, 49, 50, 51, 71, 99, 100]) {
-    test(`${platform}: at ${percent}% the band draws its titles in the fixed colour and its gauges whole`, async ($, on) => {
+  for (const percent of [0, 1, 34, 49, 50, 80, 81, 99, 100]) {
+    test(`${platform}: at ${percent}% the band draws the bars, equally wide, and every cell but the gaps on a ground of its own`, async ($, on) => {
       const here = await world($, on, platform, platform === 'macos' ? mac() : windows, percent)
       const band = await here.mount()
       const texts = await band.findAll({ type: 'Text' })
-      for (const title of ['TOKEN USAGE \u00b7 Opus 5.5', 'MEMORY', ...(platform === 'macos' ? [] : ['CLEAN'])]) {
-        expect(texts.find(one => one.text === title)?.props.color).toBe('#4078e0')
-      }
-      expect(texts.some(one => one.text?.includes('\u2588') === true)).toBe(false)
-      const cells = texts.filter(one => one.props.backgroundColor !== undefined)
-      // context, 5 hours, the machine: two rows each, the same on both systems.
-      expect(cells.length).toBe(6)
-      const expected = [bar(percent), bar(16), bar(60)]
-      const drawn = cells.map(one => [one.text, one.props.backgroundColor])
-      expect(drawn).toEqual([0, 1].flatMap(row => expected.map(one => [one[row]?.text, one[row]?.back])))
+      const cells = texts.filter(one => one.props.backgroundColor !== undefined).map(one => ({ text: one.text ?? '', back: one.props.backgroundColor }))
+      const line = (await linesOf(band))[0] ?? ''
+      const width = (/ context +\d+% /.exec(line)?.[0] ?? '').length
+      expect(width).toBe(22)
+      const name = platform === 'macos' ? 'Mac' : 'PC'
+      const bars = [bar('context', percent, width), bar('5 hours', 16, width), bar(name, 60, width)].map(row => row.map(one => [one.text, one.back]))
+      const drawn = cells.map(one => [one.text, one.back])
+      const from = drawn.findIndex(one => one[0]?.includes(' context') || JSON.stringify(one) === JSON.stringify(bars[0]?.[0]))
+      expect(drawn.slice(from, from + (bars[0]?.length ?? 0) + (bars[1]?.length ?? 0))).toEqual([...(bars[0] ?? []), ...(bars[1] ?? [])])
+      expect(JSON.stringify(drawn)).toContain(JSON.stringify(bars[2]).slice(1, -1))
+      // What has no ground is a gap, and nothing is drawn with a frame or a block glyph.
+      expect(texts.filter(one => one.props.backgroundColor === undefined && one.props.color === undefined && /\S/.test(one.text ?? '') && one.text !== line)).toEqual([])
+      expect(/[\u2500-\u259f]/.test(line)).toBe(false)
       await band.unmount()
     })
   }
+}
+
+// In parts, so that no test runs long on a busy machine; each part starts on the last one's end.
+for (const [platform, from, to] of ['macos', 'windows'].flatMap(one => [[one, 25, 55], [one, 55, 85], [one, 85, 115], [one, 115, 145], [one, 145, 175]] as [string, number, number][])) {
+  test(`${platform}: every width from ${from} to ${to}: never wider than the band, the bars equal, memory gone first, then two rows, the usage bars to the last`, async ($, on) => {
+    const here = await world($, on, platform, platform === 'macos' ? mac() : windows, 44, [{ kind: 'seven_day', percentUsed: 91 }])
+    const linesAt = async (columns: number): Promise<string[]> => {
+      const band = await here.mount(columns)
+      const lines = await linesOf(band)
+      await band.unmount()
+
+      return lines
+    }
+    let before = { rows: 9, hasMemory: false }
+    // Where each form starts (README): one row, memory on it, every name in full.
+    const [row, memory, full] = platform === 'macos' ? [68, 108, 149] : [68, 118, 159]
+    for (let columns = from; columns <= to; columns++) {
+      const lines = await linesAt(columns)
+      const all = lines.join('\n')
+      for (const line of lines) expect([...line].length).toBeLessThanOrEqual(columns)
+      const bars = all.match(/ (?:context|ctx|5 hours|5h|7 days|7d|PC|Mac) +\d+% /g) ?? []
+      expect(new Set(bars.map(one => one.length)).size).toBe(1)
+      expect(all).toContain('\u25ba HAND-OFF   \u2261 SETTING')
+      const hasMemory = /PC|Mac/.test(all)
+      expect(bars.length).toBe(hasMemory ? 4 : columns >= 32 ? 3 : 2)
+      expect(all.includes('Claude')).toBe(hasMemory)
+      expect(all.includes('CLEAN')).toBe(hasMemory && platform === 'windows')
+      if (hasMemory) expect(lines.length).toBe(1)
+      // Wider, nothing that was there goes: not the one row, nor memory.
+      expect(lines.length).toBeLessThanOrEqual(before.rows)
+      if (before.hasMemory) expect(hasMemory).toBe(true)
+      before = { rows: lines.length, hasMemory }
+      expect([lines.length === 1, hasMemory, all.includes('this Claude')]).toEqual([columns >= row, columns >= memory, columns >= full])
+    }
+    if (from !== 25) return
+    expect((await linesAt(175))[0]).toContain('Opus 5.5')
+    // Too narrow for both keys side by side: one under the other, and the context's bar.
+    expect(await linesAt(20)).toEqual([' \u25ba HAND-OFF ', ' \u2261 SETTING ', ' ctx  44% '])
+  })
 }

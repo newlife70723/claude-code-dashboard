@@ -1,10 +1,14 @@
 import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 
-// A small dashboard in the band above the prompt: one row of solid chips and
-// bars in three joined blocks (keys, usage, memory), a small gap between them
-// and no frames.
+// A small dashboard in the band above the prompt: three panels (keys, usage,
+// memory), each a ground of its own reaching out around two rows of items, with
+// no frames.
 //
-//    ► HAND-OFF   ≡ SETTING    context 44%   5 hours 16%   7 days 91%   $94.38   Opus 5.5    Mac 61%   Claude 518M   all 2.5G
+//    ► HAND-OFF      context   44%   5 hours   16%   7 days   91%      Mac                    61%
+//    ≡ SETTING       cost $94.38                         Opus 5.5      this Claude 518M   all sessions 2.5G
+//
+// In a low or very narrow window it is one row of the same items instead
+// (rowsOf), each group a joined block.
 //
 // A figure with a limit (context, 5 hours, 7 days, the machine's memory) is a
 // bar: its name and percentage stand on it, and its fill grows from the left
@@ -54,7 +58,11 @@ const RED_TEXT = '#ee7a72'
 const MEMORY_EVERY_MS = 15_000
 /** The HAND-OFF keys' color while the context is under half full. */
 const CALM = '#7aa2f7'
-/** The seam between two keys: the left one's color half way to the group's ground, so they read as one block and still as two keys. */
+/**
+ * A key's color half way to the group's ground. In the one-row form, the seam
+ * between two keys; in a panel, SETTING's own ground: HAND-OFF stands right
+ * above it, and two keys of one color would read as one.
+ */
 const SEAMS: Record<string, string> = { [CALM]: '#526a9c', [AMBER]: '#857048', [RED]: '#884246' }
 /**
  * The keys' icons, one per key. Each must be ONE cell wide in the terminal:
@@ -125,10 +133,12 @@ export function bar(name: string, value: number, cells: number): Row {
   return row
 }
 
+/** The ink of a figure on the quiet ground: light, or its level's color once that is amber or red. */
+const inkOf = (color: string): string => (color === RED ? RED_TEXT : color === AMBER ? AMBER : LIGHT)
+
 /** A quiet chip without a fill: a figure (in its level's colour once it is high) after its name. `kept`: the least cells kept for the figure. */
 function figure(name: string, value: string, color: string, kept: number): Chip {
-  const ink = color === RED ? RED_TEXT : color === AMBER ? AMBER : LIGHT
-  const row: Row = [{ text: name === '' ? ' ' : ` ${name} `, color: MUTED, back: QUIET }, { text: `${value} `, color: ink, back: QUIET, isBold: true }]
+  const row: Row = [{ text: name === '' ? ' ' : ` ${name} `, color: MUTED, back: QUIET }, { text: `${value} `, color: inkOf(color), back: QUIET, isBold: true }]
 
   return { row, cells: widthOf(row) + Math.max(0, kept - value.length) }
 }
@@ -147,7 +157,7 @@ export type Keys = {
 
 const limitOf = (kind: string): number | undefined => board.limits.find(one => one.kind === kind)?.percentUsed
 
-/** The cells between two items of a group, on the group's ground, and between two groups, with none. */
+/** The one-row form: the cells between two items of a group, on the group's ground, and between two groups, with none. */
 const GAP = 1
 const GROUP_GAP = 2
 /** A bar's narrowest and widest, with its full name and with its short one ("context 100%" and "ctx 100%", a cell each side). */
@@ -155,7 +165,7 @@ const FULL_BAR = [14, 22] as const
 const SHORT_BAR = [10, 13] as const
 
 /**
- * What the band shows, from the fullest: the first that fits is drawn. The
+ * What the one-row form shows, from the fullest: the first that fits is drawn. The
  * names get short before anything goes; then memory goes (and CLEAN with it),
  * then the keys get a row of their own, and the usage bars stay to the last.
  * The model's name is there only where it has room.
@@ -175,7 +185,7 @@ const FORMS: readonly Form[] = [
   { isShort: true, hasCost: false, isSplit: true },
 ]
 
-/** The dashboard's rows for a band this many columns wide: one, or two where it is narrow. */
+/** The one-row form, for a low or very narrow window: one row, or two where it is narrow. */
 export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
   const room = columns ?? Infinity
   const { pc, mineKb, allKb } = board.memory
@@ -245,6 +255,97 @@ export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
   const [press = [], usage = []] = groupsOf({ isShort: true, hasCost: false }, SHORT_BAR[0])
 
   return drawn([press, usage.slice(0, Math.max(1, Math.floor((room + GAP) / (SHORT_BAR[0] + GAP))))], true)
+}
+
+/** A panel's ground at each side of its items, and the cells between two bars and between two panels. */
+const PAD = 2
+const PANEL_GAP = 2
+/** A panel's bars at their narrowest and widest; with short names as in the one-row form. */
+const PANEL_BAR = [14, 30] as const
+/** The panels need this many rows in the window, and this many for the band (four, the empty one above, one to spare). */
+const PANEL_WINDOW_ROWS = 30
+const PANEL_BAND_ROWS = 6
+/** The least cells kept for a size ("1023M"), so a panel's width does not move with it. */
+const SIZE_CELLS = 5
+
+/** What the panels show, from the fullest: the first that fits is drawn. The same order as FORMS. */
+const PANEL_FORMS: readonly { isShort?: boolean; memory?: 'full' | 'short' }[] = [{ memory: 'full' }, { memory: 'short' }, { isShort: true, memory: 'short' }, {}, { isShort: true }]
+
+/** A panel's two rows of items, both `cells` wide. */
+type Panel = { cells: number; rows: [Row, Row] }
+
+const ground = (cells: number): Row => (cells > 0 ? [{ text: ' '.repeat(cells), back: QUIET }] : [])
+/** A row of text on a panel's ground, `cells` wide: one thing at its left, one at its right end, a cell in as the text on a bar is. */
+const spread = (left: Row, right: Row, cells: number): Row => [...ground(1), ...left, ...ground(cells - 2 - widthOf(left) - widthOf(right)), ...right, ...ground(1)]
+const words = (name: string, value: string, color: string): Row => [{ text: `${name} `, color: MUTED, back: QUIET }, { text: value, color: inkOf(color), back: QUIET, isBold: true }]
+
+/**
+ * The band as panels, side by side: the keys (HAND-OFF over SETTING, equally
+ * wide, and CLEAN at their right, as high as both), usage (the bars over the
+ * cost and the model) and memory (the machine's bar over Claude's figures). Two
+ * rows of items, with a row of ground above and below. Undefined where the
+ * window is too narrow for it: the one-row form is drawn.
+ */
+export function panelsOf(columns: number | undefined, keys: Keys = {}): Row[] | undefined {
+  const room = columns ?? Infinity
+  const { pc, mineKb, allKb } = board.memory
+  const { usd } = board
+  const given = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value)
+  const bars = ([['context', 'ctx', board.context], ['5 hours', '5h', limitOf('five_hour')], ['7 days', '7d', limitOf('seven_day')]] as const).filter(one => given(one[2]))
+
+  const keysPanel = (hasClean: boolean): Panel | undefined => {
+    const rows: [Row, Row] = [[], []]
+    if (keys.handoff !== undefined) {
+      const { color, run, setting } = keys.handoff
+      rows[0].push(keyOf('hand-off', 'Hand-off', RUN_LABEL, color, run))
+      rows[1].push({ ...keyOf('hand-off-setup', 'Hand-off settings', SETTING_LABEL.padEnd(RUN_LABEL.length), SEAMS[color] ?? color, setting), color: WHITE })
+    }
+    if (hasClean && keys.clean !== undefined) {
+      const { color, press } = keys.clean
+      if (rows[0].length > 0) rows.forEach(row => row.push(...ground(GAP)))
+      rows[0].push(keyOf('clean', 'Clean', CLEAN_LABEL, color, press))
+      rows[1].push(keyOf('clean-below', 'Clean', ' '.repeat(CLEAN_LABEL.length), color, press))
+    }
+
+    return rows[0].length === 0 ? undefined : { cells: widthOf(rows[0]), rows }
+  }
+  const usagePanel = (isShort: boolean, cells: number): Panel | undefined => {
+    const cost: Row = given(usd) ? words('cost', `$${usd.toFixed(2)}`, usd >= 5 ? RED : usd >= 1 ? AMBER : GREEN) : []
+    if (bars.length === 0 && cost.length === 0) return undefined
+    const top = bars.flatMap(([name, short, value], at) => [...(at === 0 ? [] : ground(PAD)), ...bar(isShort ? short : name, value ?? 0, cells)])
+    const wide = Math.max(widthOf(top), widthOf(cost) + 2)
+    // The model's name at the right end, where it has room beside the cost.
+    const model: Row = board.model !== '' && widthOf(cost) + PAD + [...board.model].length + 2 <= wide ? [{ text: board.model, color: MUTED, back: QUIET }] : []
+
+    return { cells: wide, rows: [[...top, ...ground(wide - widthOf(top))], spread(cost, model, wide)] }
+  }
+  const memoryPanel = (isFull: boolean): Panel | undefined => {
+    const mine = given(mineKb) ? words(isFull ? 'this Claude' : 'Claude', sizeOf(mineKb), weightOf(mineKb)) : []
+    const all = given(allKb) ? words(isFull ? 'all sessions' : 'all', sizeOf(allKb), weightOf(allKb)) : []
+    if (!given(pc) && mine.length === 0 && all.length === 0) return undefined
+    const wide = (isFull ? 'this Claude all sessions ' : 'Claude all ').length + 2 * SIZE_CELLS + PAD + 2
+
+    // Without the machine's figure, one of Claude's on each row.
+    return { cells: wide, rows: given(pc) ? [bar(board.isMac ? 'Mac' : 'PC', pc, wide), spread(mine, all, wide)] : [spread(mine, [], wide), spread(all, [], wide)] }
+  }
+
+  for (const form of PANEL_FORMS) {
+    const [least, most] = form.isShort === true ? SHORT_BAR : PANEL_BAR
+    const memory = board.isShown && form.memory !== undefined ? memoryPanel(form.memory === 'full') : undefined
+    const press = keysPanel(memory !== undefined)
+    for (let cells = most; cells >= least; cells--) {
+      const panels = [press, board.isShown ? usagePanel(form.isShort === true, cells) : undefined, memory].filter(one => one !== undefined)
+      if (panels.length === 0) return []
+      if (panels.reduce((sum, one) => sum + one.cells + 2 * PAD + PANEL_GAP, -PANEL_GAP) > room) continue
+      const side = (rowOf: (panel: Panel) => Row): Row => panels.flatMap((one, at) => [...(at === 0 ? [] : [{ text: ' '.repeat(PANEL_GAP) }]), ...rowOf(one)])
+      const edge = side(one => ground(one.cells + 2 * PAD))
+      const inside = (at: 0 | 1): Row => side(one => [...ground(PAD), ...one.rows[at], ...ground(PAD)])
+
+      return [edge, inside(0), inside(1), edge]
+    }
+  }
+
+  return undefined
 }
 
 // The slow question, once a minute (PowerShell takes a second or two to
@@ -568,7 +669,9 @@ export const register: Register = on => {
         })().catch(() => undefined)
       },
     }
-    const rows = rowsOf(e.props.bodyColumns, { handoff, clean: board.isMac ? undefined : clean })
+    const keys: Keys = { handoff, clean: board.isMac ? undefined : clean }
+    const isHigh = (e.viewport?.rows ?? 0) >= PANEL_WINDOW_ROWS && e.props.maxRows >= PANEL_BAND_ROWS
+    const rows = (isHigh ? panelsOf(e.props.bodyColumns, keys) : undefined) ?? rowsOf(e.props.bodyColumns, keys)
     if (rows.length === 0) return rest
     const { Box, Button, Text } = $.ui.resolve(e)
     const textOf = (piece: Piece, key: string): JSX.Element => (

@@ -1,9 +1,10 @@
 import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 
 // A small dashboard in the band above the prompt: one row of solid chips and
-// bars, three groups with a wider gap between them and no frames.
+// bars in three joined blocks (keys, usage, memory), a small gap between them
+// and no frames.
 //
-//    ► HAND-OFF   ≡ SETTING     context 44%   5 hours 16%   7 days 91%   $94.38   Opus 5.5     Mac 61%   Claude 518M   all 2.5G
+//    ► HAND-OFF   ≡ SETTING    context 44%   5 hours 16%   7 days 91%   $94.38   Opus 5.5    Mac 61%   Claude 518M   all 2.5G
 //
 // A figure with a limit (context, 5 hours, 7 days, the machine's memory) is a
 // bar: its name and percentage stand on it, and its fill grows from the left
@@ -35,9 +36,13 @@ const AMBER = '#e0af4f'
 const RED = '#e5534b'
 /** A bar's fill under the red level: green and amber half way to the dark ink, so the bright red stands out. */
 const FILLS: Record<string, string> = { [GREEN]: '#347458', [AMBER]: '#7e673b', [RED]: RED }
-/** A bar's ground where it is not filled, and the ground of a chip without a fill. */
-const TRACK = '#333a4a'
-const QUIET = '#262d3b'
+/**
+ * A bar's ground where it is not filled; and the ground of a group, darker, so a
+ * bar's two ends show on it, full or empty: the chips without a fill lie on it,
+ * and it joins one item to the next.
+ */
+const TRACK = '#434c61'
+const QUIET = '#2a3140'
 /** The dark ink on a key, a darker one on a bar's bright red, and the light ones: on a ground, on a muted fill, for a chip's name. */
 const INK = '#1b1f27'
 const RED_INK = '#12141a'
@@ -49,6 +54,8 @@ const RED_TEXT = '#ee7a72'
 const MEMORY_EVERY_MS = 15_000
 /** The HAND-OFF keys' color while the context is under half full. */
 const CALM = '#7aa2f7'
+/** The seam between two keys: the left one's color half way to the group's ground, so they read as one block and still as two keys. */
+const SEAMS: Record<string, string> = { [CALM]: '#526a9c', [AMBER]: '#857048', [RED]: '#884246' }
 /**
  * The keys' icons, one per key. Each must be ONE cell wide in the terminal:
  * plain symbols with no emoji form (an emoji is drawn two cells wide, and
@@ -140,9 +147,9 @@ export type Keys = {
 
 const limitOf = (kind: string): number | undefined => board.limits.find(one => one.kind === kind)?.percentUsed
 
-/** The cells between two chips of a group, and between two groups. */
+/** The cells between two items of a group, on the group's ground, and between two groups, with none. */
 const GAP = 1
-const GROUP_GAP = 3
+const GROUP_GAP = 2
 /** A bar's narrowest and widest, with its full name and with its short one ("context 100%" and "ctx 100%", a cell each side). */
 const FULL_BAR = [14, 22] as const
 const SHORT_BAR = [10, 13] as const
@@ -203,8 +210,15 @@ export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
 
     return [press.map(piece => ({ row: [piece], cells: widthOf([piece]) })), board.isShown ? usage : [], hasMemory ? memory : []]
   }
-  const joined = (parts: Row[], gap: number): Row => parts.flatMap((one, at) => (at === 0 ? one : [{ text: ' '.repeat(gap) }, ...one]))
-  const lineOf = (groups: Chip[][]): Row => joined(groups.filter(one => one.length > 0).map(one => joined(one.map(chip => chip.row), GAP)), GROUP_GAP)
+  // A group is one block: nothing of the terminal's own ground shows inside it.
+  const blockOf = (group: Chip[]): Row =>
+    group.flatMap(({ row }, at) => {
+      const last = group[at - 1]?.row[0]
+      if (last === undefined) return row
+
+      return [{ text: ' '.repeat(GAP), back: last.press === undefined ? QUIET : (SEAMS[last.back ?? ''] ?? QUIET) }, ...row]
+    })
+  const lineOf = (groups: Chip[][]): Row => groups.filter(one => one.length > 0).map(blockOf).flatMap((one, at) => (at === 0 ? one : [{ text: ' '.repeat(GROUP_GAP) }, ...one]))
   const cellsOf = (groups: Chip[][]): number => {
     const shown = groups.filter(one => one.length > 0)
 

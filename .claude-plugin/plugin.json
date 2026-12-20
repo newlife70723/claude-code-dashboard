@@ -1,5 +1,5 @@
 {
   "name": "dashboard",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "A small dashboard above the prompt: token usage (context, the 5-hour and 7-day limits, the cost) and memory (this PC's or Mac's, this Claude's, all Claude sessions') as bars and chips in one row, with a CLEAN key on Windows. With the hand-off mod installed too, its keys HAND-OFF and SETTING come first in the row"
 }

@@ -419,7 +419,8 @@ test("the Mac's figure is app memory, wired and compressed; anything missing or 
   expect(macPercentOf(undefined)).toBeUndefined()
 })
 
-const TRACK = '#333a4a'
+const TRACK = '#434c61'
+const QUIET = '#2a3140'
 type Drawn = { text: string; color?: string; back?: string }
 const textOf = (row: readonly Drawn[]): string => row.map(one => one.text).join('')
 const filledOf = (row: readonly Drawn[]): number => [...textOf(row.filter(one => one.back !== TRACK))].length
@@ -478,12 +479,40 @@ for (const platform of ['macos', 'windows']) {
       const bars = [bar('context', percent, width), bar('5 hours', 16, width), bar(name, 60, width)].map(row => row.map(one => [one.text, one.back]))
       const drawn = cells.map(one => [one.text, one.back])
       const from = drawn.findIndex(one => one[0]?.includes(' context') || JSON.stringify(one) === JSON.stringify(bars[0]?.[0]))
-      expect(drawn.slice(from, from + (bars[0]?.length ?? 0) + (bars[1]?.length ?? 0))).toEqual([...(bars[0] ?? []), ...(bars[1] ?? [])])
+      expect(drawn.slice(from, from + (bars[0]?.length ?? 0) + 1 + (bars[1]?.length ?? 0))).toEqual([...(bars[0] ?? []), [' ', QUIET], ...(bars[1] ?? [])])
       expect(JSON.stringify(drawn)).toContain(JSON.stringify(bars[2]).slice(1, -1))
       // What has no ground is a gap, and nothing is drawn with a frame or a block glyph.
       expect(texts.filter(one => one.props.backgroundColor === undefined && one.props.color === undefined && /\S/.test(one.text ?? '') && one.text !== line)).toEqual([])
       expect(/[\u2500-\u259f]/.test(line)).toBe(false)
       await band.unmount()
+    })
+  }
+}
+
+for (const platform of ['macos', 'windows']) {
+  for (const percent of [0, 34, 60, 100]) {
+    test(`${platform}: at ${percent}% the band is three joined blocks: ground on every cell but the two gaps, a seam between any two items`, async ($, on) => {
+      const here = await world($, on, platform, platform === 'macos' ? mac() : windows, percent, [{ kind: 'seven_day', percentUsed: 100 }])
+      for (const columns of [175, 120]) {
+        const band = await here.mount(columns)
+        const line = (await linesOf(band))[0] ?? ''
+        // The pieces in order; a text that holds others' is not one of them.
+        const pieces = (await band.findAll({ type: 'Text' })).filter(one => one.text !== line).map(one => ({ text: one.text ?? '', back: one.props.backgroundColor as string | undefined }))
+        expect(pieces.map(one => one.text).join('')).toBe(line)
+        expect(pieces.filter(one => one.back === undefined).map(one => one.text)).toEqual(['  ', '  '])
+        expect(pieces[0]?.back).toBeDefined()
+        expect(pieces[pieces.length - 1]?.back).toBe(QUIET)
+        // Keys: a seam of their own colour, neither key's ground nor the terminal's.
+        const key = percent >= 50 ? (percent > 80 ? '#e5534b' : '#e0af4f') : '#7aa2f7'
+        const seam = pieces[pieces.findIndex(one => one.text.includes('HAND-OFF')) + 1]
+        expect(seam?.text).toBe(' ')
+        expect([undefined, key, QUIET]).not.toContain(seam?.back)
+        // Bars: the group's ground right after each, whatever it ends in and the next starts with.
+        for (const [at, one] of pieces.entries()) {
+          if (/% $/.test(one.text)) expect(pieces[at + 1]).toEqual({ text: ' ', back: QUIET })
+        }
+        await band.unmount()
+      }
     })
   }
 }
@@ -501,7 +530,7 @@ for (const [platform, from, to] of ['macos', 'windows'].flatMap(one => [[one, 25
     }
     let before = { rows: 9, hasMemory: false }
     // Where each form starts (README): one row, memory on it, every name in full.
-    const [row, memory, full] = platform === 'macos' ? [68, 108, 149] : [68, 118, 159]
+    const [row, memory, full] = platform === 'macos' ? [67, 106, 147] : [67, 116, 157]
     for (let columns = from; columns <= to; columns++) {
       const lines = await linesAt(columns)
       const all = lines.join('\n')

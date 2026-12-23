@@ -57,8 +57,8 @@ test('the band shows usage and memory with the figures Claude Code and Windows g
   expect(all).toContain('75%')
   expect(all).toContain('512M')
   expect(all).toContain('2.0G')
-  // The CLEAN key goes with the memory figures; HAND-OFF only with the hand-off mod.
-  expect(all).toContain('CLEAN')
+  // No CLEAN key (0.4.3); HAND-OFF only with the hand-off mod.
+  expect(all).not.toContain('CLEAN')
   expect(all).not.toContain('HAND-OFF')
   await band.unmount()
 
@@ -109,7 +109,7 @@ async function linesOf(band: { findAll: (query: { type: 'Box' }) => Promise<{ ke
   return boxes.filter(one => one.key?.startsWith('dashboard-')).map(one => one.text ?? '')
 }
 
-test('one row, no frames: HAND-OFF, SETTING and CLEAN, then usage, then memory; keys keep their work; narrow, CLEAN and memory go first, then two rows, the usage bars to the last', async ($, on) => {
+test('one row, no frames: HAND-OFF and SETTING (no CLEAN since 0.4.3), then usage, then memory; keys keep their work; narrow, memory goes first, then two rows, the usage bars to the last', async ($, on) => {
   const commands: string[] = []
   const processes: string[] = []
   on('command.register', (_, e) => ({ value: { command: e.name } }))
@@ -147,8 +147,9 @@ test('one row, no frames: HAND-OFF, SETTING and CLEAN, then usage, then memory; 
   const lines = await linesOf(band)
   expect(lines.length).toBe(1)
   const top = lines[0] ?? ''
-  expect(top.startsWith(' \u25ba HAND-OFF   \u2261 SETTING   \u2727 CLEAN    ')).toBe(true)
-  const order = ['HAND-OFF', 'SETTING', 'CLEAN', 'context', '5 hours', 'Fable 5.2', 'PC', 'Claude', 'all'].map(word => top.indexOf(word))
+  expect(top.startsWith(' \u25ba HAND-OFF   \u2261 SETTING   ')).toBe(true)
+  expect(top).not.toContain('CLEAN')
+  const order = ['HAND-OFF', 'SETTING', 'context', '5 hours', 'Fable 5.2', 'PC', 'Claude', 'all'].map(word => top.indexOf(word))
   expect(order.every((at, nth) => at >= 0 && (nth === 0 || at > (order[nth - 1] ?? 0)))).toBe(true)
   // No frame, no block glyph; each key one chip, its own ground under all of its label, dark ink on it.
   expect(/[\u2500-\u259f]/.test(top)).toBe(false)
@@ -158,10 +159,11 @@ test('one row, no frames: HAND-OFF, SETTING and CLEAN, then usage, then memory; 
 
   await band.press({ key: 'hand-off' })
   await band.press({ key: 'hand-off-setup' })
-  await band.press({ key: 'clean' })
   for (let turn = 0; turn < 50; turn++) await Promise.resolve()
   expect(commands).toEqual(['handoff', 'handoff setup'])
-  expect(processes.some(one => one.includes('Start-Process') && one.includes('clean.ps1'))).toBe(true)
+  // No CLEAN key, and nothing ever starts a cleaning window.
+  expect(await band.find({ type: 'Button', key: 'clean' })).toBeUndefined()
+  expect(processes.some(one => one.includes('Start-Process') || one.includes('clean.ps1'))).toBe(false)
   await band.unmount()
 
   const at = async (columns: number): Promise<string[]> => {
@@ -172,7 +174,7 @@ test('one row, no frames: HAND-OFF, SETTING and CLEAN, then usage, then memory; 
 
     return drawn
   }
-  // Without room for all: memory and CLEAN go, the rest stays on one row.
+  // Without room for all: memory goes, the rest stays on one row.
   const two = await at(80)
   expect(two.length).toBe(1)
   for (const word of ['HAND-OFF', 'SETTING', 'context', '5 hours']) expect(two[0]).toContain(word)
@@ -532,7 +534,7 @@ for (const [platform, from, to] of ['macos', 'windows'].flatMap(one => [[one, 25
     }
     let before = { rows: 9, hasMemory: false }
     // Where each form starts (README): one row, memory on it, every name in full.
-    const [row, memory, full] = platform === 'macos' ? [67, 106, 147] : [67, 116, 157]
+    const [row, memory, full] = [67, 106, 147]
     for (let columns = from; columns <= to; columns++) {
       const lines = await linesAt(columns)
       const all = lines.join('\n')
@@ -543,7 +545,7 @@ for (const [platform, from, to] of ['macos', 'windows'].flatMap(one => [[one, 25
       const hasMemory = /PC|Mac/.test(all)
       expect(bars.length).toBe(hasMemory ? 4 : columns >= 32 ? 3 : 2)
       expect(all.includes('Claude')).toBe(hasMemory)
-      expect(all.includes('CLEAN')).toBe(hasMemory && platform === 'windows')
+      expect(all.includes('CLEAN')).toBe(false)
       if (hasMemory) expect(lines.length).toBe(1)
       // Wider, nothing that was there goes: not the one row, nor memory.
       expect(lines.length).toBeLessThanOrEqual(before.rows)
@@ -621,8 +623,8 @@ for (const platform of ['macos', 'windows']) {
         expect(under.indexOf('cost')).toBe(top.search(/context|ctx/))
         expect(under.search(/(this )?Claude/)).toBe(top.search(/Mac|PC/))
         expect(/[\u2500-\u259f]/.test(lines.join(''))).toBe(false)
-        // CLEAN at the keys' right, on both rows.
-        expect(top.includes('\u2727 CLEAN')).toBe(platform === 'windows')
+        // No CLEAN (0.4.3), on Windows either.
+        expect(top.includes('CLEAN')).toBe(false)
         await band.unmount()
       }
     })
@@ -633,7 +635,7 @@ for (const [platform, from, to] of ['macos', 'windows'].flatMap(one => [[one, 25
   test(`${platform}: the panels at every width from ${from} to ${to}: never wider than the band; memory goes first, then the one-row form`, async ($, on) => {
     const here = await world($, on, platform, platform === 'macos' ? mac() : windows, 44, [{ kind: 'seven_day', percentUsed: 91 }])
     // Where each form starts (README): the panels, memory in them, everything with its full name.
-    const [panels, memory, full] = platform === 'macos' ? [56, 87, 113] : [56, 97, 123]
+    const [panels, memory, full] = [56, 87, 113]
     let before = 0
     for (let columns = from; columns <= to; columns++) {
       const band = await here.mount(columns, HIGH)
@@ -644,7 +646,7 @@ for (const [platform, from, to] of ['macos', 'windows'].flatMap(one => [[one, 25
       expect([columns, lines.length === 4, /Mac|PC/.test(all), all.includes('this Claude')]).toEqual([columns, columns >= panels, columns >= memory, columns >= full])
       expect(all).toContain('HAND-OFF')
       expect(all).toContain('SETTING')
-      expect(all.includes('CLEAN')).toBe(platform === 'windows' && columns >= memory)
+      expect(all.includes('CLEAN')).toBe(false)
       if (columns >= full) {
         // Wider: wider bars, up to 30 cells.
         const cells = (/ context +44% /.exec(all)?.[0] ?? '').length
@@ -665,7 +667,7 @@ test('the one-row form in a low window, and where the band has few rows; the pan
   }
 })
 
-test('in the panels every key keeps its work, CLEAN on both its rows', async ($, on) => {
+test('in the panels every key keeps its work; on Windows no CLEAN key (0.4.3) and no cleaning window ever started', async ($, on) => {
   const commands: string[] = []
   on('command.run', { command: 'handoff' }, (_, e) => {
     commands.push(`${e.command} ${e.args ?? ''}`.trim())
@@ -677,14 +679,11 @@ test('in the panels every key keeps its work, CLEAN on both its rows', async ($,
   await band.press({ key: 'hand-off-setup' })
   for (let turn = 0; turn < 50; turn++) await Promise.resolve()
   expect(commands).toEqual(['handoff', 'handoff setup'])
-  const cleaned = () => here.asked.filter(argv => argv.some(one => one.includes('clean.ps1'))).length
-  for (const key of ['clean', 'clean-below']) {
-    // A minute on: past the three seconds in which a second press is the same one.
-    await here.tick(60)
-    await band.press({ key })
-    for (let turn = 0; turn < 50; turn++) await Promise.resolve()
-    expect([key, cleaned()]).toEqual([key, 1])
-  }
+  const keys = ((await band.findAll({ type: 'Button' })) as unknown as { key?: string; props?: { key?: string } }[]).map(one => String(one.key ?? one.props?.key ?? ''))
+  expect(keys.filter(key => key.startsWith('clean'))).toEqual([])
+  expect(new Set(keys)).toEqual(new Set(['hand-off', 'hand-off-setup']))
+  await here.tick(60)
+  expect(here.asked.filter(argv => argv.some(one => one.includes('clean.ps1') || one.includes('Start-Process')))).toEqual([])
   await band.unmount()
 })
 

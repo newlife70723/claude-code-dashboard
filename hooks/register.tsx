@@ -30,10 +30,8 @@ import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 // ≡ SETTING (/handoff setup). (It is known to be there by its command being
 // listed.)
 //
-// On Windows a third key, ✧ CLEAN, opens a window (scripts/clean.ps1) that
-// lists what holds this PC's memory and frees what the programs picked there
-// hold but do not use. It frees nothing by itself. Windows only: macOS has no
-// call that trims another program's memory.
+// The ✧ CLEAN key (Windows) and its memory-cleaning window are gone (0.4.3):
+// the person did not use them.
 
 const GREEN = '#4ec98a'
 const AMBER = '#e0af4f'
@@ -71,10 +69,8 @@ const SEAMS: Record<string, string> = { [CALM]: '#526a9c', [AMBER]: '#857048', [
  */
 const RUN_ICON = '\u25ba' // U+25BA, black right-pointing pointer
 const SETTING_ICON = '\u2261' // U+2261, three bars
-const CLEAN_ICON = '\u2727' // U+2727, white four-pointed star
 const RUN_LABEL = ` ${RUN_ICON} HAND-OFF `
 const SETTING_LABEL = ` ${SETTING_ICON} SETTING `
-const CLEAN_LABEL = ` ${CLEAN_ICON} CLEAN `
 
 /** A stretch of one row's text, with how it is drawn; with `press`, it is a key. */
 type Piece = { text: string; color?: string; back?: string; isBold?: boolean; press?: () => void; name?: string; key?: string }
@@ -88,7 +84,6 @@ const board = {
   /** True where the hand-off mod is installed too: its /handoff is listed. */
   hasHandoff: false,
   pressedAt: 0,
-  cleanAt: 0,
   isRunning: false,
   isMeasuring: false,
   model: '',
@@ -96,7 +91,7 @@ const board = {
   limits: [] as SessionRateLimit[],
   usd: undefined as number | undefined,
   memory: {} as Memory,
-  /** True on macOS: its own questions, its gauge named Mac, and no CLEAN. */
+  /** True on macOS: its own questions and its gauge named Mac. */
   isMac: false,
 }
 
@@ -152,7 +147,6 @@ const keyOf = (key: string, name: string, label: string, color: string, press: (
 /** The keys the band may hold; each is drawn only where it is given. */
 export type Keys = {
   handoff?: { color: string; run: () => void; setting: () => void }
-  clean?: { color: string; press: () => void }
 }
 
 const limitOf = (kind: string): number | undefined => board.limits.find(one => one.kind === kind)?.percentUsed
@@ -166,7 +160,7 @@ const SHORT_BAR = [10, 13] as const
 
 /**
  * What the one-row form shows, from the fullest: the first that fits is drawn. The
- * names get short before anything goes; then memory goes (and CLEAN with it),
+ * names get short before anything goes; then memory goes,
  * then the keys get a row of their own, and the usage bars stay to the last.
  * The model's name is there only where it has room.
  */
@@ -215,8 +209,6 @@ export function rowsOf(columns: number | undefined, keys: Keys = {}): Row[] {
       press.push(keyOf('hand-off', 'Hand-off', RUN_LABEL, keys.handoff.color, keys.handoff.run))
       press.push(keyOf('hand-off-setup', 'Hand-off settings', SETTING_LABEL, keys.handoff.color, keys.handoff.setting))
     }
-    // CLEAN goes with the memory figures: shown only where they are (and never on macOS, where no key is given).
-    if (keys.clean !== undefined && hasMemory && form.memory !== undefined) press.push(keyOf('clean', 'Clean', CLEAN_LABEL, keys.clean.color, keys.clean.press))
 
     return [press.map(piece => ({ row: [piece], cells: widthOf([piece]) })), board.isShown ? usage : [], hasMemory ? memory : []]
   }
@@ -281,7 +273,7 @@ const words = (name: string, value: string, color: string): Row => [{ text: `${n
 
 /**
  * The band as panels, side by side: the keys (HAND-OFF over SETTING, equally
- * wide, and CLEAN at their right, as high as both), usage (the bars over the
+ * wide), usage (the bars over the
  * cost and the model) and memory (the machine's bar over Claude's figures). Two
  * rows of items, with a row of ground above and below. Undefined where the
  * window is too narrow for it: the one-row form is drawn.
@@ -293,18 +285,12 @@ export function panelsOf(columns: number | undefined, keys: Keys = {}): Row[] | 
   const given = (value: number | undefined): value is number => value !== undefined && Number.isFinite(value)
   const bars = ([['context', 'ctx', board.context], ['5 hours', '5h', limitOf('five_hour')], ['7 days', '7d', limitOf('seven_day')]] as const).filter(one => given(one[2]))
 
-  const keysPanel = (hasClean: boolean): Panel | undefined => {
+  const keysPanel = (): Panel | undefined => {
     const rows: [Row, Row] = [[], []]
     if (keys.handoff !== undefined) {
       const { color, run, setting } = keys.handoff
       rows[0].push(keyOf('hand-off', 'Hand-off', RUN_LABEL, color, run))
       rows[1].push({ ...keyOf('hand-off-setup', 'Hand-off settings', SETTING_LABEL.padEnd(RUN_LABEL.length), SEAMS[color] ?? color, setting), color: WHITE })
-    }
-    if (hasClean && keys.clean !== undefined) {
-      const { color, press } = keys.clean
-      if (rows[0].length > 0) rows.forEach(row => row.push(...ground(GAP)))
-      rows[0].push(keyOf('clean', 'Clean', CLEAN_LABEL, color, press))
-      rows[1].push(keyOf('clean-below', 'Clean', ' '.repeat(CLEAN_LABEL.length), color, press))
     }
 
     return rows[0].length === 0 ? undefined : { cells: widthOf(rows[0]), rows }
@@ -332,7 +318,7 @@ export function panelsOf(columns: number | undefined, keys: Keys = {}): Row[] | 
   for (const form of PANEL_FORMS) {
     const [least, most] = form.isShort === true ? SHORT_BAR : PANEL_BAR
     const memory = board.isShown && form.memory !== undefined ? memoryPanel(form.memory === 'full') : undefined
-    const press = keysPanel(memory !== undefined)
+    const press = keysPanel()
     for (let cells = most; cells >= least; cells--) {
       const panels = [press, board.isShown ? usagePanel(form.isShort === true, cells) : undefined, memory].filter(one => one !== undefined)
       if (panels.length === 0) return []
@@ -644,32 +630,7 @@ export const register: Register = on => {
           setting: () => void $.command.run({ command: 'handoff', args: 'setup' }).catch(() => undefined),
         }
       : undefined
-    // CLEAN, shown with the memory figures: it opens the cleaning window in a console of its own. Not on macOS.
-    const pcUsed = board.memory.pc
-    const clean: Keys['clean'] = {
-      color: pcUsed === undefined || pcUsed < 50 ? CALM : tone(pcUsed),
-      press: () => {
-        void (async () => {
-          const now = await $.clock.now()
-          if (now - board.cleanAt < 3000) return
-          board.cleanAt = now
-          const script = `${$.plugin.root}/scripts/clean.ps1`.replace(/\//g, '\\')
-          await $.process.run(
-            [
-              'powershell.exe',
-              '-NoProfile',
-              '-NonInteractive',
-              '-Command',
-              `Start-Process powershell.exe -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','"${script}"'`,
-            ],
-            { timeoutMs: 15_000 },
-          )
-          // The PC's figure is asked again at the next measuring, a minute early.
-          pc.askedAt = 0
-        })().catch(() => undefined)
-      },
-    }
-    const keys: Keys = { handoff, clean: board.isMac ? undefined : clean }
+    const keys: Keys = { handoff }
     const isHigh = (e.viewport?.rows ?? 0) >= PANEL_WINDOW_ROWS && e.props.maxRows >= PANEL_BAND_ROWS
     const rows = (isHigh ? panelsOf(e.props.bodyColumns, keys) : undefined) ?? rowsOf(e.props.bodyColumns, keys)
     if (rows.length === 0) return rest
